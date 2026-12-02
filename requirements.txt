@@ -1,0 +1,4 @@
+flask>=3.0
+gpiozero>=2.0
+lgpio>=0.2; platform_machine == "aarch64"
+psutil>=5.9
