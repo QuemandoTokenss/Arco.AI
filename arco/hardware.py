@@ -7,9 +7,14 @@ ARCO.AI NO se cae: sigue con pines simulados y lo dice en la web y en la consola
 """
 import os
 from pathlib import Path
+from time import sleep
 
 PIN_LED = int(os.environ.get("ARCO_PIN_LED", 17))
 PIN_PULSADOR = int(os.environ.get("ARCO_PIN_PULSADOR", 27))
+PIN_LED_2 = 23
+PIN_PULSADOR_2 = 22
+ANTIRREBOTE_PULSADOR = 0.05
+MANTENER_PULSADOR = 1.5
 
 
 def modelo_placa():
@@ -22,15 +27,22 @@ def es_raspberry():
     return "Raspberry" in (modelo_placa() or "")
 
 
-def _abrir():
+def _abrir(pin_led=PIN_LED, pin_pulsador=PIN_PULSADOR):
     from gpiozero import LED, Button
-    led = LED(PIN_LED)
+    led = LED(pin_led, initial_value=False)
     try:
-        pulsador = Button(PIN_PULSADOR, bounce_time=0.05)  # pull-up interno: pulsado = 0
+        pulsador = Button(pin_pulsador, pull_up=True)  # pulsado = 0
     except Exception:
         led.close()
         raise
     return led, pulsador
+
+
+def abrir_segundo_modulo():
+    """Usa el mismo controlador que el primer módulo, con pines independientes."""
+    if {PIN_LED, PIN_PULSADOR} & {PIN_LED_2, PIN_PULSADOR_2}:
+        raise ValueError("GPIO22 y GPIO23 deben estar libres para el segundo módulo")
+    return _abrir(PIN_LED_2, PIN_PULSADOR_2)
 
 
 def _simular():
@@ -51,7 +63,11 @@ def crear_hardware(simular):
         return (*_simular(), {"simulado": True, "aviso": aviso})
 
 
-def simular_pulsacion(pulsador):
+def simular_pulsacion(pulsador, mantener=False):
     """Solo en modo simulado: baja y sube el pin como si alguien pulsara."""
     pulsador.pin.drive_low()
-    pulsador.pin.drive_high()
+    try:
+        sleep(MANTENER_PULSADOR + 0.2 if mantener else 2 * ANTIRREBOTE_PULSADOR)
+    finally:
+        pulsador.pin.drive_high()
+    sleep(2 * ANTIRREBOTE_PULSADOR)

@@ -9,7 +9,7 @@ from arco.estado import Cancelaciones, Estado
 from arco.hardware import crear_hardware
 from arco.servidor import crear_app
 
-from conftest import APUNTES
+from conftest import APUNTES, con_sesion
 
 
 @pytest.fixture
@@ -17,14 +17,14 @@ def entorno():
     estado, cola = Estado(), queue.Queue()
     led, pulsador, _ = crear_hardware(simular=True)
     app = crear_app(estado, cola, Biblioteca(APUNTES), pulsador, simulado=True)
-    yield app.test_client(), estado, cola, pulsador
+    yield con_sesion(app.test_client()), estado, cola, pulsador
     led.close()
     pulsador.close()
 
 
 def test_cancelacion_en_cola_respeta_sesion_y_es_idempotente():
     estado = Estado(cancelacion=Cancelaciones(Array("Q", 3)))
-    cliente = crear_app(estado, queue.Queue(), Biblioteca(APUNTES)).test_client()
+    cliente = con_sesion(crear_app(estado, queue.Queue(), Biblioteca(APUNTES)).test_client())
     pid = cliente.post("/api/preguntar", json={"texto": "¿Qué es la TLB?"}).json["id"]
     ruta = f"/api/cancelar/{pid}"
     assert cliente.post(ruta, json={"sesion": "anterior"}).status_code == 409
@@ -39,7 +39,9 @@ def test_preguntar_mete_en_la_cola(entorno):
     cliente, estado, cola, _ = entorno
     r = cliente.post("/api/preguntar", json={"texto": "  ¿Qué es la TLB?  ", "detalle": True})
     assert r.status_code == 200
-    assert cola.get_nowait() == (r.json["id"], "¿Qué es la TLB?", True, None)
+    tarea = cola.get_nowait()
+    assert tarea[:5] == (r.json["id"], "¿Qué es la TLB?", True, None, "web")
+    assert isinstance(tarea[5], int)          # el usuario de la sesión: separa el contexto del chat en la IA
     assert estado.foto()["pendientes"] == 1
 
 
@@ -63,7 +65,8 @@ def test_temas_y_apunte(entorno):
 def test_repaso_por_tema(entorno):
     cliente, estado, cola, _ = entorno
     r = cliente.post("/api/repaso", json={"tema": "memoria_virtual"})
-    pid, texto, _, tema = cola.get_nowait()
+    pid, texto, _, tema, origen, usuario = cola.get_nowait()
+    assert origen == "repaso" and isinstance(usuario, int)
     assert tema == "memoria_virtual"
     assert pid == r.json["id"]
     assert texto in Biblioteca(APUNTES).temas["memoria_virtual"].preguntas
@@ -111,7 +114,7 @@ def test_pulsador_simulado(entorno):
 def test_sin_simulacion_no_hay_ruta_de_pulsador():
     led, pulsador, _ = crear_hardware(simular=True)
     app = crear_app(Estado(), queue.Queue(), Biblioteca(APUNTES), pulsador, simulado=False)
-    assert app.test_client().post("/api/simular-pulsador").status_code in (404, 405)
+    assert con_sesion(app.test_client()).post("/api/simular-pulsador").status_code in (404, 405)
     led.close()
     pulsador.close()
 
@@ -269,7 +272,7 @@ def test_gpio_ocupado_no_tumba_arco(monkeypatch):
     led, pulsador, info = hardware.crear_hardware(simular=False)
     assert info["simulado"] is True and "GPIO real no disponible" in info["aviso"] and "GPIO busy" in info["aviso"]
     app = crear_app(Estado(), queue.Queue(), Biblioteca(APUNTES), pulsador, simulado=True, aviso_gpio=info["aviso"])
-    assert "GPIO busy" in app.test_client().get("/api/sistema").json["aviso_gpio"]
+    assert "GPIO busy" in con_sesion(app.test_client()).get("/api/sistema").json["aviso_gpio"]
     led.close()
     pulsador.close()
 
@@ -285,7 +288,7 @@ def test_historial_lee_la_base_de_datos(tmp_path):
     h.join(3)
     led, pulsador, _ = crear_hardware(simular=True)
     app = crear_app(Estado(), queue.Queue(), Biblioteca(APUNTES), pulsador, simulado=True, registro=(ruta, info))
-    r = app.test_client().get("/api/historial").json
+    r = con_sesion(app.test_client()).get("/api/historial").json
     assert r["activo"] and r["datos"]["sesion"]["pulsaciones"] == {"aceptada": 1}
     led.close()
     pulsador.close()
@@ -293,7 +296,9 @@ def test_historial_lee_la_base_de_datos(tmp_path):
 
 def test_estado_de_otra_sesion_devuelve_la_foto_completa(entorno):
     cliente, estado, _, _ = entorno
-    estado.nueva_pregunta("¿Qué es AMAT?", "web")
+    cliente.get("/api/temas")                 # primera petición con sesión: este alumno pasa a ser el activo
+    usuario = estado.usuario_pulsador()
+    estado.nueva_pregunta("¿Qué es AMAT?", "web", usuario=usuario)
     foto = cliente.get("/api/estado?sesion=anterior&desde=100&esperar=20").json
     assert foto["sesion"] == estado.sesion
     assert [m["rol"] for m in foto["mensajes"]] == ["alumno", "ia"]

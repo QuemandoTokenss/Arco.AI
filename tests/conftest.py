@@ -99,3 +99,43 @@ def ollama_falso():
     clase.url = f"http://127.0.0.1:{servidor.server_port}"
     yield clase
     servidor.shutdown()
+
+
+def con_sesion(cliente, nombre="alumno", clave="clave-de-prueba-1"):
+    """Registra (o, si ya existe, inicia sesión) y deja el token CSRF puesto en el cliente de pruebas."""
+    cliente.environ_base["HTTP_X_CSRF_TOKEN"] = cliente.get("/api/auth/yo").json["csrf"]
+    r = cliente.post("/api/auth/registro", json={"usuario": nombre, "contrasena": clave, "confirmar": clave})
+    if r.status_code == 409:
+        r = cliente.post("/api/auth/entrar", json={"usuario": nombre, "contrasena": clave})
+    assert r.status_code in (200, 201), r.json
+    cliente.environ_base["HTTP_X_CSRF_TOKEN"] = r.json["csrf"]
+    return cliente
+
+
+def sesion_http(url, nombre="alumno", clave="clave-de-prueba-1"):
+    """Para servidores reales: abre sesión con cookies y devuelve abrir(ruta_o_Request) que añade el CSRF."""
+    import http.cookiejar
+    import urllib.request
+    from urllib.error import HTTPError
+    abridor = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(http.cookiejar.CookieJar()))
+    estado = {}
+
+    def abrir(peticion, timeout=5):
+        if isinstance(peticion, str):
+            peticion = urllib.request.Request(url + peticion if peticion.startswith("/") else peticion)
+        if peticion.data is not None and "csrf" in estado:
+            peticion.add_header("X-CSRF-Token", estado["csrf"])
+        return abridor.open(peticion, timeout=timeout)
+
+    def enviar(ruta, datos):
+        return abrir(urllib.request.Request(url + ruta, data=json.dumps(datos).encode(),
+                                            headers={"Content-Type": "application/json"}))
+    estado["csrf"] = json.load(abrir("/api/auth/yo"))["csrf"]
+    try:
+        r = enviar("/api/auth/registro", {"usuario": nombre, "contrasena": clave, "confirmar": clave})
+    except HTTPError as error:
+        if error.code != 409:
+            raise
+        r = enviar("/api/auth/entrar", {"usuario": nombre, "contrasena": clave})
+    estado["csrf"] = json.load(r)["csrf"]
+    return abrir
