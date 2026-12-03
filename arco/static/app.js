@@ -1126,7 +1126,7 @@ $("abrirLab").addEventListener("click", async () => {
       abrirFuente, coma, escapar, TEMAS,
       preguntarAlTutor(texto) {
         $("dialogoLab").close();
-        preguntar(texto, true);
+        preguntar(texto);
       },
     });
   } catch {

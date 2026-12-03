@@ -90,10 +90,8 @@ function cache(caja) {
     return `En una caché de 32 KiB, con bloques de 64 B y ${v} vías, el laboratorio divide la dirección ${hex(direccion)} de 32 bits en ${etq} bits de etiqueta, ${ind} de índice y ${off} de desplazamiento. ¿De dónde salen estos tamaños?`;
   });
   const fallos = $("#labFallos", caja);
-  explicar($("#labAmat", caja), () => {
-    const tasa = Number(fallos.value);
-    return `En el laboratorio, con 1 ns de acierto, 12 ns de penalización y ${ayuda.coma(tasa, 1)} % de fallos, el tiempo medio de acceso a caché (AMAT) es ${ayuda.coma(1 + tasa * 12 / 100, 2)} ns. ¿Por qué?`;
-  });
+  let preguntaAmat = "";
+  explicar($("#labAmat", caja), () => preguntaAmat);
   const geometria = () => {
     const v = Number(vias.value);
     const lineas = (32 * 1024) / 64, conjuntos = lineas / v;
@@ -185,10 +183,12 @@ function cache(caja) {
   function simular(nombre) { preparar(nombre); hechos = pasos.length; pintarPasos(); }
 
   function amat() {
-    const m = Number($("#labFallos", caja).value) / 100;
-    $("#labTasaOut", caja).textContent = `${ayuda.coma(m * 100, 1)} %`;
-    $("#labAmat", caja).innerHTML = `AMAT = tiempo de acierto + tasa de fallos × penalización = 1 + ${ayuda.coma(m, 3)} × 12 = <strong>${ayuda.coma(1 + m * 12, 2)} ns</strong>.
+    const m = Number(fallos.value) / 100;
+    const tasa = `${ayuda.coma(m * 100, 1)} %`, resultado = `${ayuda.coma(1 + m * 12, 2)} ns`;
+    $("#labTasaOut", caja).textContent = tasa;
+    $("#labAmat", caja).innerHTML = `AMAT = tiempo de acierto + tasa de fallos × penalización = 1 + ${ayuda.coma(m, 3)} × 12 = <strong>${resultado}</strong>.
       ${Math.abs(m - 0.05) < 1e-9 ? "Es el ejemplo de los apuntes: 1,6 ns." : ""}`;
+    preguntaAmat = `En el laboratorio, con 1 ns de acierto, 12 ns de penalización y ${tasa} de fallos, el tiempo medio de acceso a caché (AMAT) es ${resultado}. ¿Por qué?`;
   }
   dir.addEventListener("input", dividir);
   vias.addEventListener("change", () => { dividir(); if (actual) simular(actual); });
@@ -196,7 +196,7 @@ function cache(caja) {
   $("#labSiguiente", caja).addEventListener("click", () => { if (hechos < pasos.length) { hechos++; pintarPasos(); } });
   $("#labReiniciar", caja).addEventListener("click", () => { if (actual) { hechos = 0; pintarPasos(); } });
   caja.querySelectorAll("[data-sec]").forEach((b) => b.addEventListener("click", () => simular(b.dataset.sec)));
-  $("#labFallos", caja).addEventListener("input", amat);
+  fallos.addEventListener("input", amat);
   dividir(); amat();
   fuentes(caja, "memoria_cache", ["Partes de una dirección: etiqueta, índice y offset", "Correspondencia directa", "Completamente asociativa y asociativa por conjuntos", "Tiempo medio de acceso (AMAT)"]);
 }
@@ -321,17 +321,15 @@ function amdahl(caja) {
     </section>
   </div>`;
   const f = $("#amFr", caja), s = $("#amSr", caja), nuc = $("#amNucleos", caja);
-  explicar($("#amRes", caja), () => {
-    const valores = nuc.checked
-      ? `una fracción paralelizable de ${f.value} y ${s.value} núcleos`
-      : `una fracción mejorada de ${f.value} que se acelera ${s.value} veces`;
-    const fraccion = Number(f.value);
-    const aceleracion = 1 / ((1 - fraccion) + fraccion / Number(s.value));
-    return `Según la ley de Amdahl, con ${valores}, el laboratorio calcula una aceleración total de ${ayuda.coma(aceleracion, 2)}×. ¿Cómo se obtiene y por qué hay un límite?`;
-  });
+  let preguntaAmdahl = "";
+  explicar($("#amRes", caja), () => preguntaAmdahl);
   function calcular() {
     const fv = Number(f.value), sv = Number(s.value), n = nuc.checked;
     const speedup = 1 / ((1 - fv) + fv / sv), techo = 1 / (1 - fv);
+    const valores = n
+      ? `una fracción paralelizable de ${f.value} y ${sv} núcleos`
+      : `una fracción mejorada de ${f.value} que se acelera ${sv} veces`;
+    preguntaAmdahl = `Según la ley de Amdahl, con ${valores}, el laboratorio calcula una aceleración total de ${ayuda.coma(speedup, 2)}×. ¿Cómo se obtiene y por qué hay un límite?`;
     $("#amF", caja).textContent = ayuda.coma(fv, 2);
     $("#amS", caja).textContent = String(sv);
     $("#amSnombre", caja).textContent = n ? "Núcleos N" : "Aceleración s";
