@@ -4,7 +4,7 @@ Tutor local de Arquitectura de Computadores para Raspberry Pi. Incluye chat basa
 
 ## Ejecutar en modo simulado
 
-En Linux con Python 3.11 o posterior:
+En Linux, usa Python 3.11 o posterior y el módulo `venv`. En Debian o Raspberry Pi OS, instálalo con el paquete `python3-venv` si falta.
 
 ```bash
 python3 -m venv .venv
