@@ -17,7 +17,7 @@ Por qué es un proceso aparte (y no un hilo del servidor):
   - Es el patrón de la Práctica 3 (el «Auditor»): trabajo aparte + multiprocessing.Queue.
 
 Colas:
-  cola_preguntas  (entrada): (id, texto, detalle, tema)  ·  "comprobar"  ·  None = terminar
+  cola_preguntas  (entrada): (id, texto, detalle, tema[, "web"]) · "comprobar" · None = terminar
   cola_respuestas (salida):
       ("motor", None, {modo, ok, detalle})    ¿responde Ollama? (al arrancar, al pedir
                                               "comprobar", tras un error y cuando vuelve)
@@ -29,11 +29,13 @@ Colas:
 """
 import os
 import queue
+import re
 import signal
 import threading
+from collections import deque
 from time import monotonic
 
-from .biblioteca import Biblioteca, es_saludo
+from .biblioteca import Biblioteca, es_saludo, normalizar
 from .fiabilidad import cifras_sin_fuente
 from .motor import Cancelada, crear_motor
 from .termica import BLOQUEOS, ProteccionTermica, leer_alertas_firmware
@@ -96,6 +98,8 @@ def proceso_ia(cola_preguntas, cola_respuestas, carpeta_apuntes, parar, motor=No
     termica = termica or ProteccionTermica(leer_firmware=leer_alertas_firmware if vigilar_firmware else None)
     duracion = max(1, min(float(os.environ.get("ARCO_IA_MAX_DURACION", 180)), 300))
     ultimo = {"termica": None}
+    conversacion = deque(maxlen=2)
+    ultimas_fuentes = []
 
     def avisar_motor():
         info = {"modo": motor.modo, **motor.comprobar()}
@@ -126,7 +130,8 @@ def proceso_ia(cola_preguntas, cola_respuestas, carpeta_apuntes, parar, motor=No
         if tarea == "comprobar":         # la web pide volver a mirar si Ollama responde
             motor_ok = avisar_motor()
             continue
-        pid, texto, detalle, tema = tarea
+        pid, texto, detalle, tema, *origen = tarea
+        web = origen == ["web"]
 
         def cancelada_por_usuario():
             return cancelacion is not None and cancelacion.solicitada(pid)
@@ -145,10 +150,24 @@ def proceso_ia(cola_preguntas, cola_respuestas, carpeta_apuntes, parar, motor=No
             continue
 
         saludo = not tema and es_saludo(texto)
+        pregunta_modelo = texto
         fragmentos = [] if saludo else biblioteca.buscar(texto, tema=tema)
-        modo = motor.modo if fragmentos or saludo else "sin_apuntes"
+        if web and not fragmentos and conversacion and not saludo:
+            seguimiento = re.fullmatch(
+                r"(?:si(?: claro)?|adelante|vale|ok|(?:si\s+)?explica(?:melo|lo)(?: con mas detalle)?|"
+                r"(?:y )?por que|(?:ponme |dame )?un ejemplo|mas detalles?)",
+                " ".join(re.findall(r"[a-z0-9]+", normalizar(texto))),
+            )
+            if seguimiento:
+                fragmentos = ultimas_fuentes
+                pregunta_anterior, respuesta_anterior = conversacion[-1]
+                if not fragmentos and es_saludo(pregunta_anterior) and "amdahl" in respuesta_anterior.lower():
+                    pregunta_modelo = "¿Qué dice la ley de Amdahl? Explícala en una frase sin fórmulas ni ejemplos."
+                    fragmentos = biblioteca.buscar(pregunta_modelo)
+        generar_sin_apuntes = saludo or (web and motor.modo in {"ollama", "ollama_pruebas"})
+        modo = motor.modo if fragmentos or generar_sin_apuntes else "sin_apuntes"
         cola_respuestas.put(("empieza", pid, {"modo": modo, "fuentes": [f.para_web() for f in fragmentos]}))
-        if not fragmentos and not saludo:
+        if not fragmentos and not generar_sin_apuntes:
             cola_respuestas.put(("trozo", pid, SIN_APUNTES))
             cola_respuestas.put(("fin", pid, None))
             continue
@@ -156,7 +175,13 @@ def proceso_ia(cola_preguntas, cola_respuestas, carpeta_apuntes, parar, motor=No
         if cancelada_por_usuario():
             cola_respuestas.put(("error", pid, CANCELADA_EN_COLA))
             continue
-        generador = motor.generar(texto, fragmentos, detalle)
+        historial = [
+            mensaje
+            for pregunta, respuesta_anterior in conversacion
+            for mensaje in ({"role": "user", "content": pregunta},
+                            {"role": "assistant", "content": respuesta_anterior})
+        ] if web else []
+        generador = motor.generar(pregunta_modelo, fragmentos, detalle, historial)
 
         vigilante = Vigilante(motor, termica, parar, sensor_obligatorio=sensor_obligatorio,
                               cancelada=cancelada_por_usuario, plazo=monotonic() + duracion)
@@ -174,10 +199,14 @@ def proceso_ia(cola_preguntas, cola_respuestas, carpeta_apuntes, parar, motor=No
             if not any(trozo.strip() for trozo in respuesta):
                 raise RuntimeError("Ollama terminó sin generar texto. Puedes reintentar la pregunta.")
             medidas = motor.estadisticas
-            dudosas = cifras_sin_fuente("".join(respuesta), fragmentos, texto)
+            texto_generado = "".join(respuesta)
+            dudosas = cifras_sin_fuente(texto_generado, fragmentos, texto) if fragmentos else []
             if dudosas:
                 medidas = dict(medidas or {}, sin_fuente=dudosas)
             cola_respuestas.put(("fin", pid, medidas))
+            if web:
+                conversacion.append((texto[:350], texto_generado[:450]))
+                ultimas_fuentes = fragmentos
             if not motor_ok:             # Ollama ha vuelto: avisamos a la web
                 motor_ok = avisar_motor()
         except Exception as error:

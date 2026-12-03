@@ -164,7 +164,7 @@ def crear_app(estado, cola_preguntas, biblioteca, pulsador=None, simulado=False,
             return jsonify(id=error.args[0])
         except (ColaLlena, EquipoCaliente, ProcesoIADetenido, TelemetriaBloqueada) as error:
             return rechazo(error, estado)
-        cola_preguntas.put((pid, texto, detalle, None))
+        cola_preguntas.put((pid, texto, detalle, None, "web"))
         return jsonify(id=pid)
 
     @app.post("/api/repaso")

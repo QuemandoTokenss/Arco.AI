@@ -33,7 +33,12 @@ Fuente: ALUD · Memoria Virtual - Funcionamiento (Bloque 2), diapositivas 18-19 
 
 ## Reemplazo de páginas
 claves: reemplazo de páginas, LRU, FIFO, LFU
-Si la RAM está llena y hay un fallo, el sistema operativo elige qué página sacar: **FIFO** (la más antigua), **LRU** (la que lleva más tiempo sin usarse; la mejor en la práctica), **LFU** (la menos usada) o **aleatorio**.
+Si todos los marcos están ocupados y hay un fallo de página, el sistema operativo elige cuál expulsar:
+
+- **FIFO:** expulsa la página que entró primero en memoria.
+- **LRU (Least Recently Used):** expulsa la página cuyo último acceso ocurrió hace más tiempo.
+- **LFU (menos frecuentemente usada):** expulsa la página con menos accesos contabilizados.
+- **Aleatorio:** elige al azar una página para expulsar.
 
 **Ejemplo (apuntes):** referencias 7 0 1 2 0 3 0 4 2 3 0 3 2 con 4 marcos y LRU: 4 fallos al llenar, el 3 sustituye al 7, el 4 sustituye al 1 y el resto ya están: 6 fallos en total.
 Fuente: ALUD · Memoria Virtual - Funcionamiento (Bloque 2), diapositivas 25-26

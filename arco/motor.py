@@ -42,8 +42,20 @@ LARGA = "Explícalo paso a paso, con el ejemplo numérico de los apuntes si lo h
 SALUDO_DEMO = "¡Hola! Soy ARCO.AI. Prueba «¿Qué dice la ley de Amdahl?» o «¿Qué es la TLB?»."
 
 
-def construir_mensajes(pregunta, fragmentos, detalle=False):
+def construir_mensajes(pregunta, fragmentos, detalle=False, historial=()):
     if not fragmentos:
+        if historial or not es_saludo(pregunta):
+            return [
+                {"role": "system", "content": (
+                    "Eres ARCO.AI, un asistente conversacional. Responde en el idioma del usuario. "
+                    "Continúa la conversación cuando la pregunta haga referencia a ella. "
+                    "Si falta un dato imprescindible, pregunta. Si no sabes algo, dilo. "
+                    "No inventes citas ni atribuyas esta respuesta a ALUD. "
+                    + ("Da una explicación clara." if detalle else "Responde de forma directa y breve.")
+                )},
+                *historial,
+                {"role": "user", "content": pregunta},
+            ]
         return [
             {"role": "system", "content": (
                 "Eres ARCO.AI, tutor en español de Arquitectura de Computadores. "
@@ -56,12 +68,18 @@ def construir_mensajes(pregunta, fragmentos, detalle=False):
         ]
     apuntes = "\n\n".join(f"### {f.titulo} ({f.tema_titulo})\n{f.texto}" for f in fragmentos)
     instrucciones = INSTRUCCIONES
+    if historial and not detalle:
+        instrucciones += "En una continuación, explica primero la idea principal. Añade cifras solo si te piden un cálculo o un ejemplo. "
     if any(f.tema == "memoria_cache" and f.titulo == "Bloques, aciertos y fallos" for f in fragmentos):
         instrucciones += (
             "Si comparas hit y miss, di expresamente qué ocurre si V = 0 y qué ocurre si la etiqueta no coincide. "
         )
+    if any(f.tema == "memoria_virtual" and f.titulo == "Reemplazo de páginas" for f in fragmentos):
+        instrucciones += ("LRU expulsa la página que lleva más tiempo sin usarse. "
+                          "Si piden enumerar, usa una línea por algoritmo y deja las siglas sin desarrollar. ")
     return [
         {"role": "system", "content": instrucciones + (LARGA if detalle else CORTA)},
+        *historial,
         {"role": "user", "content": f"APUNTES:\n{apuntes}\n\nPREGUNTA: {pregunta}"},
     ]
 
@@ -108,7 +126,8 @@ class MotorOllama:
     `shutdown()` del socket despierta a quien esté bloqueado leyendo.
     """
     def __init__(self, url, modelo="qwen3:1.7b", max_tokens=128, contexto=2048,
-                 timeout=180, pensar=False, hilos=1, tokens_ampliada=192, de_pruebas=False, keep_alive="30m"):
+                 timeout=180, pensar=False, hilos=1, tokens_ampliada=192, de_pruebas=False, keep_alive="30m",
+                 tokens_continuacion=0):
         self.modo = "ollama_pruebas" if de_pruebas else "ollama"
         self.url = url.rstrip("/")
         self.modelo = modelo
@@ -119,6 +138,7 @@ class MotorOllama:
         self.timeout = timeout
         self.pensar = pensar
         self.keep_alive = keep_alive
+        self.tokens_continuacion = tokens_continuacion
         self.estadisticas = None  # medidas reales de la última respuesta
         self._cerrojo = threading.Lock()   # protege _socket y _cancelada (dos hilos)
         self._socket = None     # guardado aparte: http.client suelta conexion.sock al recibir
@@ -167,26 +187,42 @@ class MotorOllama:
             conexion.close()
             raise
 
-    def generar(self, pregunta, fragmentos, detalle=False):
+    def generar(self, pregunta, fragmentos, detalle=False, historial=()):
         """Prepara la petición (y anula una cancelación anterior). Devuelve el generador de trozos."""
         with self._cerrojo:
             self._cancelada = False
         self.estadisticas = None
         num_predict = self.tokens_ampliada if detalle else self.max_tokens
-        if not fragmentos:
+        if not fragmentos and not historial and es_saludo(pregunta):
             num_predict = min(num_predict, 96)
         cuerpo = {
             "model": self.modelo,
-            "messages": construir_mensajes(pregunta, fragmentos, detalle),
+            "messages": construir_mensajes(pregunta, fragmentos, detalle, historial),
             "stream": True,
             "think": self.pensar,
             "keep_alive": self.keep_alive,
             "options": {"temperature": 0.3, "num_ctx": self.contexto, "num_thread": self.hilos,
                         "num_predict": num_predict},
         }
-        return self._trozos(cuerpo)
+        return self._respuesta(cuerpo)
 
-    def _trozos(self, cuerpo):
+    def _respuesta(self, cuerpo):
+        prefijo = []
+        final = yield from self._trozos(cuerpo, prefijo)
+        if (self.tokens_continuacion and self.modo == "ollama" and prefijo
+                and final.get("done_reason") == "length"):
+            # El último mensaje de asistente es un prefijo de generación para Ollama.
+            continuacion = dict(cuerpo, messages=[
+                *cuerpo["messages"], {"role": "assistant", "content": "".join(prefijo)},
+            ], options=dict(cuerpo["options"], num_predict=self.tokens_continuacion))
+            cierre = yield from self._trozos(continuacion)
+            for campo in ("eval_count", "eval_duration", "prompt_eval_duration", "total_duration", "load_duration"):
+                cierre[campo] = (final.get(campo) or 0) + (cierre.get(campo) or 0)
+            final = cierre
+        if self.modo == "ollama":
+            self.estadisticas = medir(final)
+
+    def _trozos(self, cuerpo, prefijo=None):
         conexion = respuesta = None
         terminada = False
         filtro = FiltroPensamiento()  # por si el modelo escribe <think> igualmente
@@ -214,10 +250,10 @@ class MotorOllama:
                     raise RuntimeError(f"Ollama: {datos['error']}")
                 trozo = filtro((datos.get("message") or {}).get("content") or "")
                 if trozo:
+                    if prefijo is not None:
+                        prefijo.append(trozo)
                     yield trozo
                 if datos.get("done"):
-                    if self.modo == "ollama":
-                        self.estadisticas = medir(datos)
                     terminada = True
                     break
             if self._cancelada:
@@ -225,7 +261,10 @@ class MotorOllama:
             if not terminada:
                 raise RuntimeError("Ollama cortó la respuesta antes de terminarla.")
             if filtro.pendiente and not filtro.dentro:
+                if prefijo is not None:
+                    prefijo.append(filtro.pendiente)
                 yield filtro.pendiente
+            return datos
         except Cancelada:
             raise
         except (TimeoutError, socket.timeout):
@@ -279,7 +318,7 @@ class MotorSimulado:
     def cancelar(self):
         self._cancelada.set()
 
-    def generar(self, pregunta, fragmentos, detalle=False):
+    def generar(self, pregunta, fragmentos, detalle=False, historial=()):
         self._cancelada.clear()
         return self._trozos(pregunta, fragmentos, detalle)
 
@@ -306,7 +345,8 @@ def crear_motor():
     if not url or url.lower() == "simulado":
         return MotorSimulado()
     e = os.environ.get
-    return MotorOllama(url, e("ARCO_IA_MODELO", "qwen3:1.7b"),
+    modelo = e("ARCO_IA_MODELO", "qwen3:1.7b")
+    return MotorOllama(url, modelo,
                        max_tokens=int(e("ARCO_IA_TOKENS", 128)),
                        tokens_ampliada=int(e("ARCO_IA_TOKENS_AMPLIADA", 192)),
                        contexto=int(e("ARCO_IA_CONTEXTO", 2048)),
@@ -314,4 +354,6 @@ def crear_motor():
                        pensar=e("ARCO_IA_PENSAR") == "1",
                        hilos=int(e("ARCO_IA_HILOS", 1)),
                        de_pruebas=e("ARCO_IA_PRUEBAS") == "1",
-                       keep_alive=e("ARCO_IA_KEEP_ALIVE", "30m"))
+                       keep_alive=e("ARCO_IA_KEEP_ALIVE", "30m"),
+                       tokens_continuacion=max(0, min(192, int(e(
+                           "ARCO_IA_TOKENS_CONTINUACION", "128" if modelo == "qwen3:1.7b" else "0")))))

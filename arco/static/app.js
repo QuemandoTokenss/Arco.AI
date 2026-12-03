@@ -202,7 +202,7 @@ function etiqueta(m, nodo) {
   const segundos = (desde) => Math.max(0, Math.round(ahora() - desde));
   switch (m.estado) {
     case "en_cola": { const n = delante(m.id); return n ? `En cola · ${n === 1 ? "1 pregunta" : n + " preguntas"} antes` : "En cola"; }
-    case "activa": return `Leyendo los apuntes y preparando la respuesta · ${segundos(m.desde)} s`;
+    case "activa": return `${m.fuentes.length ? "Leyendo los apuntes y preparando la respuesta" : "Preparando la respuesta"} · ${segundos(m.desde)} s`;
     case "escribiendo": { const p = m.texto.trim().split(/\s+/).length; return `Escribiendo · ${p} palabras`; }
     case "error": return "Sin respuesta";
     case "enfriando": return "En pausa por temperatura";
@@ -210,6 +210,7 @@ function etiqueta(m, nodo) {
       if (m.modo === "simulado") return "Simulada: texto literal de los apuntes, sin modelo";
       if (m.modo === "ollama_pruebas") return "Demostración simulada: streaming de apuntes";
       if (m.modo === "sin_apuntes") return "No está en los apuntes";
+      if (m.modo === "ollama" && !m.fuentes.length) return "Respuesta general · Sin fuentes de ALUD";
       return nodo.pregunta && nodo.pregunta.detalle ? "Explicación ampliada" : "";
   }
 }
