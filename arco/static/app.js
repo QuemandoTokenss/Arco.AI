@@ -209,8 +209,7 @@ function etiqueta(m, nodo) {
     default:
       if (m.modo === "simulado") return "Simulada: texto literal de los apuntes, sin modelo";
       if (m.modo === "ollama_pruebas") return "Demostración simulada: streaming de apuntes";
-      if (m.modo === "sin_apuntes") return "No está en los apuntes";
-      if (m.modo === "ollama" && !m.fuentes.length) return "Respuesta general · Sin fuentes de ALUD";
+      if (m.modo === "sin_apuntes") return "Fuera de la asignatura";
       return nodo.pregunta && nodo.pregunta.detalle ? "Explicación ampliada" : "";
   }
 }

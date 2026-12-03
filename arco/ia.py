@@ -37,16 +37,13 @@ from time import monotonic
 
 from .biblioteca import Biblioteca, es_saludo, normalizar
 from .fiabilidad import cifras_sin_fuente
-from .motor import Cancelada, crear_motor
+from .motor import Cancelada, SIN_APUNTES, crear_motor
 from .termica import BLOQUEOS, ProteccionTermica, leer_alertas_firmware
 
 VIGILANCIA = 2.0  # mientras espera preguntas, cada cuánto mira temperatura y cierre (s)
 GENERACION_CANCELADA = "Generación cancelada. Se conserva el texto que llegó."
 CANCELADA_EN_COLA = "Generación cancelada antes de procesar la consulta."
 PERIODO_VIGILANTE = 1.0  # mientras se espera a Ollama, cada cuánto mira temperatura y cierre (s)
-SIN_APUNTES = ("Esto no aparece en nuestros apuntes de la asignatura, así que no voy a "
-               "inventar una respuesta. Prueba con algo de rendimiento, memoria caché, "
-               "memoria virtual o paralelismo, o reformula la pregunta.")
 
 
 class Vigilante(threading.Thread):
@@ -164,10 +161,9 @@ def proceso_ia(cola_preguntas, cola_respuestas, carpeta_apuntes, parar, motor=No
                 if not fragmentos and es_saludo(pregunta_anterior) and "amdahl" in respuesta_anterior.lower():
                     pregunta_modelo = "¿Qué dice la ley de Amdahl? Explícala en una frase sin fórmulas ni ejemplos."
                     fragmentos = biblioteca.buscar(pregunta_modelo)
-        generar_sin_apuntes = saludo or (web and motor.modo in {"ollama", "ollama_pruebas"})
-        modo = motor.modo if fragmentos or generar_sin_apuntes else "sin_apuntes"
+        modo = motor.modo if fragmentos or saludo else "sin_apuntes"
         cola_respuestas.put(("empieza", pid, {"modo": modo, "fuentes": [f.para_web() for f in fragmentos]}))
-        if not fragmentos and not generar_sin_apuntes:
+        if modo == "sin_apuntes":
             cola_respuestas.put(("trozo", pid, SIN_APUNTES))
             cola_respuestas.put(("fin", pid, None))
             continue
