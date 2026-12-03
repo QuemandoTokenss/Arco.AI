@@ -1,0 +1,318 @@
+<!DOCTYPE html>
+<html lang="es" data-estado="arrancando" data-modo="portada">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark">
+  <meta name="description" content="Tutor de Arquitectura de Computadores con IA local en una Raspberry Pi 5">
+  <title>ARCO.AI · Arquitectura de Computadores</title>
+  <link rel="icon" href="/static/simbolo.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/static/estilo.css">
+</head>
+<body>
+  <a class="saltar" href="#pregunta">Ir a escribir una pregunta</a>
+
+  <header class="barra">
+    <a class="marca" href="/">
+      <img src="/static/simbolo.svg" alt="" width="32" height="32">
+      <span class="marca-nombre">ARCO<b>.AI</b></span>
+      <span class="marca-sub">Arquitectura de Computadores</span>
+    </a>
+    <nav class="herramientas" aria-label="Herramientas">
+      <button type="button" class="herramienta" id="pausarMovimiento" aria-pressed="false" title="Pausar o reanudar las animaciones">
+        <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M7 5v10M13 5v10"/></svg>
+        <span>Pausar animación</span>
+      </button>
+      <button type="button" class="herramienta" id="abrirLab" aria-haspopup="dialog">
+        <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M7.5 2.5h5M8.5 2.5v5L3.8 15.6A1.3 1.3 0 0 0 5 17.5h10a1.3 1.3 0 0 0 1.2-1.9L11.5 7.5v-5"/><path d="M6 12.5h8"/></svg>
+        <span>Laboratorio</span>
+      </button>
+      <button type="button" class="herramienta" id="abrirHistorial" aria-haspopup="dialog">
+        <svg viewBox="0 0 20 20" aria-hidden="true"><ellipse cx="10" cy="4.5" rx="6.5" ry="2.5"/><path d="M3.5 4.5v11c0 1.4 2.9 2.5 6.5 2.5s6.5-1.1 6.5-2.5v-11M3.5 10c0 1.4 2.9 2.5 6.5 2.5s6.5-1.1 6.5-2.5"/></svg>
+        <span>Historial</span>
+      </button>
+    </nav>
+    <p class="estado-barra" role="status" aria-live="polite"><i aria-hidden="true"></i><span id="estadoTexto">Arrancando</span></p>
+  </header>
+
+  <div class="marco">
+    <main class="principal" id="principal">
+      <!-- PORTADA: el procesador conectado a los cuatro temas -->
+      <section class="portada" id="portada" aria-labelledby="titulo">
+        <div class="portada-texto">
+          <h1 id="titulo">¿Qué quieres entender hoy?</h1>
+          <p class="comprobaciones" id="comprobaciones" aria-live="polite"></p>
+        </div>
+        <div class="placa-base" id="placaBase">
+          <div class="zocalo" id="zocalo">
+            <span class="pista p1" aria-hidden="true"><i></i></span><span class="pista p2" aria-hidden="true"><i></i></span>
+            <span class="pista p3" aria-hidden="true"><i></i></span><span class="pista p4" aria-hidden="true"><i></i></span>
+
+            <!-- EL PROCESADOR VIVO: diagrama de bloques de ARCO.AI movido por datos reales.
+                 Lo que es metáfora (caché de apuntes, etapas) lo dice el pie y cada bloque. -->
+            <figure class="dado" id="dado">
+              <svg class="chip" id="chip" viewBox="0 0 360 384" role="group" aria-labelledby="chipTitulo chipDesc">
+                <title id="chipTitulo">Diagrama vivo de ARCO.AI</title>
+                <desc id="chipDesc">Dos procesos unidos por dos colas, los hilos de cada proceso, los apartados de los apuntes en uso, la etapa de cada pregunta, la carga de la CPU, Ollama y los pines del LED y del pulsador.</desc>
+                <defs>
+                  <marker id="flecha" viewBox="0 0 6 6" refX="5" refY="3" markerWidth="5" markerHeight="5" orient="auto"><path d="M0 0L6 3L0 6z" class="punta"/></marker>
+                </defs>
+                <g class="patas" aria-hidden="true">
+                  <path d="M60 12V0M90 12V0M120 12V0M150 12V0M180 12V0M210 12V0M240 12V0M270 12V0M300 12V0
+                           M0 60H12M0 90H12M0 120H12M0 150H12M0 180H12M0 210H12M0 240H12M0 270H12M0 300H12
+                           M348 60H360M348 90H360M348 120H360M348 150H360M348 180H360M348 210H360M348 240H360M348 270H360M348 300H360
+                           M60 340V352M150 340V352M180 340V352M210 340V352M300 340V352"/>
+                </g>
+                <path class="encapsulado" d="M30 12H348V340H12V30Z"/>
+                <rect class="nucleo-dado" x="22" y="22" width="316" height="308" rx="3"/>
+                <text class="grabado" x="32" y="38">ARCO-1</text>
+                <text class="rotulo-placa" id="dPlaca" x="328" y="38" text-anchor="end">Raspberry Pi 5</text>
+
+                <!-- Proceso 1: servidor web -->
+                <rect class="region" x="30" y="46" width="132" height="182" rx="2"/>
+                <text class="region-nombre" x="38" y="61"><tspan class="pid">P1</tspan> servidor web</text>
+                <g class="bloque" id="bFlask" tabindex="0" data-info="flask">
+                  <rect x="38" y="68" width="116" height="24" rx="2"/><text x="46" y="84">Flask</text><text class="dato" x="146" y="84" text-anchor="end">HTTP</text>
+                </g>
+                <g class="bloque" id="bPulsador" tabindex="0" data-info="pulsador">
+                  <rect x="38" y="98" width="116" height="24" rx="2"/><text x="46" y="114">H1 pulsador</text><text class="dato" id="dPulsaciones" x="146" y="114" text-anchor="end"></text>
+                </g>
+                <g class="bloque" id="bRespuestas" tabindex="0" data-info="respuestas">
+                  <rect x="38" y="128" width="116" height="24" rx="2"/><text x="46" y="144">H2 respuestas</text><text class="dato" x="146" y="144" text-anchor="end">LED</text>
+                </g>
+                <g class="bloque" id="bRegistro" tabindex="0" data-info="registro">
+                  <rect x="38" y="158" width="116" height="24" rx="2"/><text x="46" y="174">H3 registro</text><text class="dato" id="dRegistro" x="146" y="174" text-anchor="end">–</text>
+                </g>
+                <g class="bloque cerrojo" id="bEstado" tabindex="0" data-info="estado">
+                  <rect x="38" y="188" width="116" height="32" rx="2"/><text x="46" y="208">Estado + Lock</text><text class="dato" id="dVersion" x="146" y="208" text-anchor="end"></text>
+                </g>
+
+                <!-- Las dos colas entre procesos -->
+                <g class="bloque canal" id="bColas" tabindex="0" data-info="colas">
+                  <rect class="zona-canal" x="164" y="80" width="32" height="70"/>
+                  <text class="dato" id="dCola" x="180" y="92" text-anchor="middle"></text>
+                  <path class="carril" d="M164 108H196" marker-end="url(#flecha)"/>
+                  <path class="carril" d="M196 136H164" marker-end="url(#flecha)"/>
+                  <rect class="paquete ida" id="paqueteIda" x="164" y="105" width="8" height="6" rx="1"/>
+                  <rect class="paquete vuelta" id="paqueteVuelta" x="188" y="133" width="8" height="6" rx="1"/>
+                </g>
+
+                <!-- Proceso 2: IA -->
+                <rect class="region" x="198" y="46" width="132" height="182" rx="2"/>
+                <text class="region-nombre" x="206" y="61"><tspan class="pid">P2</tspan> proceso IA</text>
+                <g class="bloque" id="bCache" tabindex="0" data-info="cache">
+                  <rect x="206" y="68" width="116" height="72" rx="2"/><text x="214" y="82">Caché de apuntes</text>
+                  <g id="celdas"></g>
+                </g>
+                <g class="bloque" id="bEtapas" tabindex="0" data-info="etapas">
+                  <rect x="206" y="146" width="116" height="50" rx="2"/>
+                  <g class="etapa" data-etapa="IF"><rect x="210" y="152" width="25" height="38" rx="1.5"/><text x="222.5" y="166" text-anchor="middle">IF</text><text class="ocupa" x="222.5" y="182" text-anchor="middle"></text></g>
+                  <g class="etapa" data-etapa="ID"><rect x="238" y="152" width="25" height="38" rx="1.5"/><text x="250.5" y="166" text-anchor="middle">ID</text><text class="ocupa" x="250.5" y="182" text-anchor="middle"></text></g>
+                  <g class="etapa" data-etapa="EX"><rect x="266" y="152" width="25" height="38" rx="1.5"/><text x="278.5" y="166" text-anchor="middle">EX</text><text class="ocupa" x="278.5" y="182" text-anchor="middle"></text></g>
+                  <g class="etapa" data-etapa="WB"><rect x="294" y="152" width="25" height="38" rx="1.5"/><text x="306.5" y="166" text-anchor="middle">WB</text><text class="ocupa" x="306.5" y="182" text-anchor="middle"></text></g>
+                </g>
+                <g class="bloque vigilante" id="bVigilante" tabindex="0" data-info="vigilante">
+                  <rect x="206" y="202" width="116" height="20" rx="2"/><circle class="latido" cx="214" cy="212" r="2.6"/>
+                  <text x="221" y="216">H4 vigilante</text><text class="dato" id="dTemp" x="316" y="216" text-anchor="end"></text>
+                </g>
+                <path class="puerto" d="M264 228V236"/>
+
+                <!-- CPU real de la placa -->
+                <g class="bloque" id="bCpu" tabindex="0" data-info="cpu">
+                  <rect class="region" x="30" y="236" width="132" height="86" rx="2"/>
+                  <text class="region-nombre" x="38" y="251">CPU</text><text class="dato" id="dCpu" x="154" y="251" text-anchor="end"></text>
+                  <g id="nucleosDado"></g>
+                </g>
+
+                <!-- Proceso 3: Ollama (servicio aparte) -->
+                <g class="bloque ollama" id="bOllama" tabindex="0" data-info="ollama">
+                  <rect class="region externa" x="198" y="236" width="132" height="86" rx="2"/>
+                  <text class="region-nombre" x="206" y="251"><tspan class="pid">P3</tspan> Ollama</text>
+                  <text class="dato izq" id="dModelo" x="206" y="270"></text>
+                  <text class="dato izq" id="dOllama" x="206" y="287"></text>
+                  <text class="dato izq" id="dOllamaUso" x="206" y="304"></text>
+                </g>
+
+                <!-- Pines GPIO reales -->
+                <g class="bloque pin-gpio" id="bLed" tabindex="0" data-info="led">
+                  <path class="pata-gpio" d="M96 340V354"/><circle class="led-dado" cx="96" cy="364" r="5"/>
+                  <text x="106" y="368">GPIO17 LED</text>
+                </g>
+                <g class="bloque pin-gpio" id="bBoton" tabindex="0" data-info="boton">
+                  <path class="pata-gpio" d="M264 340V354"/><rect class="boton-dado" x="258" y="358" width="12" height="12" rx="2"/>
+                  <text x="276" y="368">GPIO27 botón</text>
+                </g>
+              </svg>
+              <figcaption class="dado-pie">
+                <p class="dado-info" id="dadoInfo" aria-live="polite"></p>
+                <p class="dado-leyenda">Datos reales de esta ejecución. «Caché de apuntes» y «etapas» son metáforas para estudiar: no son el hardware del procesador.</p>
+              </figcaption>
+            </figure>
+          </div>
+          <ul class="modulos" id="modulos" aria-label="Temas de la asignatura"></ul>
+        </div>
+      </section>
+
+      <!-- CONVERSACIÓN: el procesador pasa a la columna de la derecha -->
+      <div class="consola" id="consola" aria-hidden="true">
+        <i class="consola-luz" aria-hidden="true"></i>
+        <div class="consola-texto">
+          <p class="consola-estado" id="consolaEstado">Lista</p>
+          <p class="consola-detalle" id="consolaDetalle"></p>
+        </div>
+      </div>
+      <ol class="mensajes" id="mensajes" aria-label="Conversación"></ol>
+
+      <div class="redactor" id="redactor">
+        <div class="practicar" role="group" aria-labelledby="practicarTitulo">
+          <span id="practicarTitulo">Practicar</span>
+          <div id="practicar"></div>
+        </div>
+        <p class="aviso" id="aviso" role="alert" hidden></p>
+        <form id="formulario" autocomplete="off">
+          <label class="oculto" for="pregunta">Tu pregunta</label>
+          <textarea id="pregunta" rows="1" maxlength="500" placeholder="Por ejemplo: ¿Qué dice la ley de Amdahl?"></textarea>
+          <button type="submit" class="enviar" id="botonEnviar" aria-label="Enviar pregunta">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h13M13 6l6 6-6 6"/></svg>
+          </button>
+        </form>
+      </div>
+    </main>
+
+    <!-- INSTRUMENTACIÓN: datos reales de la placa -->
+    <aside class="instrumentos" id="instrumentos" aria-label="Estado de la Raspberry Pi">
+      <header class="instr-cabeza"><h2 id="placa">Raspberry Pi 5</h2><p id="placaNota">Datos reales del sistema</p></header>
+
+      <section class="instr sec-dado" aria-label="Diagrama vivo">
+        <div class="ranura-dado" id="ranuraDado"></div>
+        <button type="button" class="boton-linea" id="ampliarDado">Ampliar el diagrama</button>
+      </section>
+
+      <section class="instr" aria-labelledby="tCpu">
+        <div class="instr-fila"><h3 id="tCpu">CPU</h3><p class="valor"><span id="cpuTotal">–</span><small>%</small></p></div>
+        <div class="nucleos" id="cpu" role="img" aria-label="Carga por núcleo"></div>
+        <svg class="tendencia" viewBox="0 0 120 24" preserveAspectRatio="none" aria-hidden="true"><polyline id="historia" points=""/></svg>
+        <p class="nota">Carga total, últimos 2 minutos</p>
+      </section>
+
+      <section class="instr" aria-labelledby="tRam">
+        <div class="instr-fila"><h3 id="tRam">Memoria</h3><p class="valor"><span id="ramUsada">–</span><small id="ramTotal"></small></p></div>
+        <div class="escala" role="img" id="ramEscala" aria-label="Memoria en uso"><i class="relleno" id="ramBarra"></i><b class="umbral" style="--en: .85" title="85 %: memoria muy ocupada"></b></div>
+        <p class="nota" id="ramNota">&nbsp;</p>
+      </section>
+
+      <section class="instr" aria-labelledby="tTemp">
+        <div class="instr-fila"><h3 id="tTemp">Temperatura</h3><p class="valor"><span id="temp">–</span><small>°C</small></p></div>
+        <div class="escala termica" role="img" id="tempEscala" aria-label="Temperatura del procesador">
+          <i class="banda" aria-hidden="true"></i><i class="relleno" id="tempBarra"></i>
+          <b class="umbral pausa" id="umbralPausa"></b><b class="umbral corte" id="umbralCorte"></b>
+        </div>
+        <p class="nota"><span class="palabra" id="tempPalabra">–</span> <span id="tempNota"></span></p>
+      </section>
+
+      <section class="instr" aria-labelledby="tProc">
+        <div class="instr-fila"><h3 id="tProc">Procesos</h3><p class="cola" id="cola">Cola: –</p></div>
+        <table class="procesos">
+          <thead><tr><th scope="col"><span class="oculto">Proceso</span></th><th scope="col">CPU</th><th scope="col">RAM</th></tr></thead>
+          <tbody>
+            <tr id="procWeb"><th scope="row">Servidor web<span>Flask · hilos: –</span></th><td>–</td><td>–</td></tr>
+            <tr id="procIa"><th scope="row">Proceso IA<span>apuntes y streaming</span></th><td>–</td><td>–</td></tr>
+            <tr id="procOllama"><th scope="row">Ollama<span>ejecuta el modelo</span></th><td>–</td><td>–</td></tr>
+          </tbody>
+        </table>
+      </section>
+
+      <section class="instr gpio" aria-labelledby="tPlaca">
+        <h3 id="tPlaca">Placa</h3>
+        <div class="componente">
+          <svg class="led" id="led" viewBox="0 0 32 32" aria-hidden="true"><circle class="halo" cx="16" cy="13" r="12"/><path class="cupula" d="M9 22V13a7 7 0 0 1 14 0v9z"/><path class="patillas" d="M12 22v8M20 22v6"/></svg>
+          <p><strong>LED</strong> <span class="pin" id="pinLed">GPIO 17</span><br><span id="ledTexto">Apagado</span></p>
+        </div>
+        <div class="componente">
+          <button type="button" class="pulsador" id="pulsador" aria-label="Pulsador de la placa" disabled>
+            <svg viewBox="0 0 32 32" aria-hidden="true"><rect class="base" x="3" y="3" width="26" height="26" rx="4"/><circle class="tapa" cx="16" cy="16" r="8"/></svg>
+          </button>
+          <p><strong>Pulsador</strong> <span class="pin" id="pinPulsador">GPIO 27</span><br><span id="pulsadorTexto">Lanza una pregunta de repaso</span></p>
+        </div>
+        <p class="nota aviso-gpio" id="avisoGpio" hidden></p>
+      </section>
+
+      <section class="instr ia" aria-labelledby="tIa">
+        <h3 id="tIa">IA local</h3>
+        <p class="ia-detalle" id="motor">Arrancando…</p>
+        <p class="ia-detalle" id="ultimaMedida"></p>
+        <button type="button" class="boton-linea" id="comprobar" hidden>Volver a comprobar</button>
+      </section>
+
+      <section class="instr registro" aria-labelledby="tRegistro">
+        <div class="instr-fila"><h3 id="tRegistro">Registro</h3><p class="cola" id="registroEstado">SQLite</p></div>
+        <p class="ia-detalle" id="registroResumen">Sin datos todavía.</p>
+        <button type="button" class="boton-linea" id="verHistorial">Ver el historial</button>
+      </section>
+    </aside>
+  </div>
+
+  <!-- Apunte completo -->
+  <dialog class="cajon" id="dialogoFuente" aria-labelledby="fuenteTitulo">
+    <form method="dialog"><button class="cerrar" aria-label="Cerrar el apunte">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button></form>
+    <p class="cajon-tema" id="fuenteTema"></p>
+    <h2 id="fuenteTitulo"></h2>
+    <div class="texto" id="fuenteTexto"></div>
+    <p class="cajon-ref"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 1.5h7l3 3v10H3z M10 1.5v3h3"/></svg><span id="fuenteRef"></span></p>
+  </dialog>
+
+  <!-- Diagrama ampliado (para proyectar en la defensa) -->
+  <dialog class="ventana ventana-dado" id="dialogoDado" aria-label="Diagrama vivo ampliado">
+    <form method="dialog"><button class="cerrar" aria-label="Cerrar el diagrama ampliado">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button></form>
+    <div class="ranura-ampliada" id="ranuraAmpliada"></div>
+  </dialog>
+
+  <!-- Laboratorio: se carga al abrirlo (laboratorio.js) -->
+  <dialog class="ventana" id="dialogoLab" aria-labelledby="labTitulo">
+    <form method="dialog"><button class="cerrar" aria-label="Cerrar el laboratorio">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button></form>
+    <h2 id="labTitulo">Laboratorio</h2>
+    <p class="ventana-sub">Calcula con los ejemplos de los apuntes. Cada ejercicio enlaza con su apartado.</p>
+    <div id="lab"><p class="cargando">Cargando…</p></div>
+  </dialog>
+
+  <!-- Historial: lo que ha guardado el hilo de registro en SQLite -->
+  <dialog class="ventana" id="dialogoHistorial" aria-labelledby="historialTitulo">
+    <form method="dialog"><button class="cerrar" aria-label="Cerrar el historial">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button></form>
+    <h2 id="historialTitulo">Historial</h2>
+    <p class="ventana-sub" id="historialSub">Lo que ha guardado el hilo de registro en la base de datos SQLite.</p>
+    <div id="historial"></div>
+  </dialog>
+
+  <template id="plantillaRespuesta">
+    <li class="msg ia">
+      <div class="cabeza">
+        <svg class="glifo" viewBox="0 0 16 16" aria-hidden="true"><path d="M5 2.5h8.5V14h-11V5Z"/><path d="M5.5 11V9.5a2.5 2.5 0 0 1 5 0V11"/></svg>
+        <span class="quien">ARCO.AI</span>
+        <span class="etiqueta" aria-live="polite"></span>
+      </div>
+      <div class="fuentes" hidden></div>
+      <div class="velo" hidden>
+        <p>Piensa tu respuesta. Cuando la tengas, compárala con la explicación.</p>
+        <button type="button" class="boton mostrar">Ver la explicación</button>
+      </div>
+      <div class="texto cuerpo"></div>
+      <p class="nota-msg limite" hidden>Respuesta incompleta: ha llegado al límite de longitud. Pide «Explícamelo con más detalle» o abre el apunte.</p>
+      <p class="nota-msg cifras" hidden></p>
+      <button type="button" class="boton-linea cancelar" hidden>Cancelar respuesta</button>
+      <div class="aviso-msg" hidden><p class="aviso-titulo"></p><p class="aviso-detalle"></p><button type="button" class="boton reintentar">Reintentar</button></div>
+      <div class="pie" hidden>
+        <button type="button" class="boton-linea ampliar">Explícamelo con más detalle</button>
+        <button type="button" class="boton-linea otra">Otra pregunta de este tema</button>
+        <button type="button" class="boton-linea copiar">Copiar</button>
+        <span class="medida"></span>
+      </div>
+    </li>
+  </template>
+
+  <script src="/static/app.js"></script>
+</body>
+</html>

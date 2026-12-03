@@ -1,81 +1,147 @@
-"""Consulta los apuntes desde la terminal."""
+"""Arranque de ARCO.AI:  python -m arco
 
-import argparse
+  Proceso 1 (este): servidor web Flask
+      + hilo del pulsador   (espera el botón -> pregunta de repaso)
+      + hilo de respuestas  (recibe la IA -> estado + LED)
+      + hilo de registro    (único que escribe en la base de datos SQLite)
+  Proceso 2: el proceso IA (busca en los apuntes, vigila la temperatura y
+             pide la respuesta a Ollama, que es quien ejecuta el modelo)
+  Entre procesos: cola_preguntas y cola_respuestas (multiprocessing.Queue)
+  Señal de cierre para todos: el Event `parar` (multiprocessing.Event)
+
+La web y el proceso IA se ejecutan en el mismo equipo. Ollama puede estar
+en ese equipo o en otro equipo accesible mediante un enlace privado.
+"""
 import multiprocessing as mp
 import os
-from contextlib import contextmanager
+import queue
+import signal
+import threading
 from pathlib import Path
+from urllib.parse import urlsplit
 
-from .consulta import buscar
-from .hardware import crear_hardware, simular_pulsacion
+from .biblioteca import Biblioteca
+from .estado import MAX_PENDIENTES, Cancelaciones, Estado
+from .hardware import PIN_LED, PIN_PULSADOR, crear_hardware, es_raspberry
+from .hilos import hilo_pulsador, hilo_respuestas
+from .ia import proceso_ia
+from .registro import RUTA as RUTA_DB, hilo_registro
+from .servidor import crear_app
 
-APUNTES = Path(__file__).resolve().parents[1] / "apuntes"
+APUNTES = Path(__file__).resolve().parent.parent / "apuntes"
+
+
+def configurar():
+    """Valores por defecto según dónde se ejecuta."""
+    en_raspberry = es_raspberry()
+    simulado = os.environ.get("ARCO_SIMULAR") == "1" or not en_raspberry
+    url = os.environ.get("ARCO_IA_URL", "").strip()
+    os.environ["ARCO_IA_URL"] = "" if url.lower() == "simulado" else url
+    return simulado
+
+
+def al_recibir_sigterm(*_):
+    """SIGTERM (lo envía scripts/arrancar_raspberry.sh al cerrar) = mismo cierre que Ctrl+C."""
+    raise KeyboardInterrupt
 
 
 def main():
-    parser = argparse.ArgumentParser(description="Consulta los apuntes de ARCO AI")
-    parser.add_argument("pregunta", nargs="?", default="¿Qué es la TLB?")
-    parser.add_argument("--gpio", action="store_true", help="Prueba el LED y el pulsador simulados")
-    parser.add_argument("--web", action="store_true", help="Inicia la interfaz web")
-    args = parser.parse_args()
-    if args.web:
-        servir()
-        return
-    if args.gpio:
-        led, pulsador, _ = crear_hardware(True)
-        try:
-            pulsador.when_pressed = led.on
-            simular_pulsacion(pulsador)
-            assert led.is_lit
-            print("Pulsador detectado y LED encendido")
-        finally:
-            led.close()
-            pulsador.close()
-        return
-    for titulo, texto in consulta(args.pregunta):
-        print(f"{titulo}: {texto}")
+    simulado = configurar()
+    host = os.environ.get("ARCO_HOST", "127.0.0.1")
+    puerto = int(os.environ.get("ARCO_PUERTO", 5000))
+    biblioteca = Biblioteca(APUNTES)
+    preguntas = biblioteca.todas_las_preguntas()
 
+    cola_preguntas = mp.Queue()
+    cola_respuestas = mp.Queue()
+    parar = mp.Event()  # una sola señal de cierre para los hilos y el proceso IA
 
-def consulta(pregunta):
-    with _cola() as resultados:
-        proceso = mp.Process(target=buscar, args=(APUNTES, pregunta, resultados))
-        proceso.start()
-        try:
-            return resultados.get(timeout=5)
-        finally:
-            proceso.join(timeout=1)
-            if proceso.is_alive():
-                proceso.terminate()
-                proceso.join()
+    cancelacion = Cancelaciones(mp.Array("Q", MAX_PENDIENTES))
+    comprobacion = mp.Event()
 
+    url_motor = os.environ["ARCO_IA_URL"]
+    sensor_obligatorio = es_raspberry() and bool(url_motor)
+    vigilar_firmware = (
+        sensor_obligatorio and os.environ.get("ARCO_IA_PRUEBAS") != "1"
+        and urlsplit(url_motor).hostname in {"localhost", "127.0.0.1", "::1"}
+    )
+    if vigilar_firmware and os.environ.get("ARCO_REFRIGERACION_CONFIRMADA") != "1":
+        raise SystemExit("La inferencia en la Raspberry requiere refrigeración comprobada y prueba autorizada. "
+                         "Usa scripts/operar_pi.sh.")
 
-@contextmanager
-def _cola():
-    resultados = mp.Queue()
+    # Proceso 2: se crea antes de abrir los GPIO para que no los herede.
+    ia = mp.Process(target=proceso_ia, name="ARCO-IA",
+                    args=(cola_preguntas, cola_respuestas, str(APUNTES), parar),
+                    kwargs={"sensor_obligatorio": sensor_obligatorio, "vigilar_firmware": vigilar_firmware,
+                            "cancelacion": cancelacion, "comprobacion": comprobacion})
+    ia.start()
+
+    estado = Estado(sensor_obligatorio=sensor_obligatorio, cancelacion=cancelacion)
+    led, pulsador, gpio = crear_hardware(simulado)
+    if gpio["aviso"]:
+        print(f"AVISO: {gpio['aviso']}", flush=True)
+    simulado = gpio["simulado"]
+    cola_registro = queue.Queue()     # dentro del proceso 1: basta una cola de hilos
+    estado_registro = {}
+    hilos = [
+        threading.Thread(target=hilo_pulsador, name="pulsador",
+                         args=(pulsador, cola_preguntas, estado, preguntas, parar, cola_registro)),
+        threading.Thread(target=hilo_respuestas, name="respuestas",
+                         args=(cola_respuestas, estado, led, cola_registro, ia.sentinel, parar)),
+        threading.Thread(target=hilo_registro, name="registro",
+                         args=(cola_registro, RUTA_DB), kwargs={"estado_registro": estado_registro}),
+    ]
+    for h in hilos:
+        h.start()
+
+    signal.signal(signal.SIGTERM, al_recibir_sigterm)
+    signal.signal(signal.SIGINT, al_recibir_sigterm)
+    app = crear_app(estado, cola_preguntas, biblioteca, pulsador, simulado, (PIN_LED, PIN_PULSADOR), ia.pid,
+                    aviso_gpio=gpio["aviso"], registro=(RUTA_DB, estado_registro),
+                    comprobacion=comprobacion)
+    print(f"ARCO.AI en http://localhost:{puerto}  ·  GPIO {'simulado' if simulado else 'real'}"
+          f"  ·  IA {os.environ.get('ARCO_IA_URL') or 'simulada'}  ·  proceso IA pid {ia.pid}", flush=True)
     try:
-        yield resultados
+        app.run(host=host, port=puerto, threaded=True, use_reloader=False)
+    except KeyboardInterrupt:
+        pass
     finally:
-        resultados.close()
+        codigo = cerrar(parar, cola_preguntas, cola_respuestas, ia, hilos, led, pulsador, cola_registro)
+        if codigo:
+            os._exit(codigo)  # algo no terminó: salir igualmente, ya avisado
 
 
-def servir():
-    from flask import Flask, render_template_string, request
-
-    app = Flask(__name__)
-
-    @app.get("/")
-    def inicio():
-        pregunta = request.args.get("pregunta", "").strip()
-        fragmentos = consulta(pregunta[:400]) if pregunta else []
-        return render_template_string(
-            """<title>ARCO AI</title><h1>ARCO AI</h1>
-            <form><label>Pregunta <input name="pregunta" value="{{ pregunta }}"></label>
-            <button>Consultar</button></form>
-            {% for titulo, texto in fragmentos %}<h2>{{ titulo }}</h2><p>{{ texto }}</p>{% endfor %}""",
-            pregunta=pregunta, fragmentos=fragmentos,
-        )
-
-    app.run(host="127.0.0.1", port=int(os.environ.get("ARCO_PUERTO", 5000)))
+def cerrar(parar, cola_preguntas, cola_respuestas, ia, hilos, led, pulsador, cola_registro=None):
+    """Cierre ordenado y comprobado. Devuelve 0 si todo terminó bien."""
+    signal.signal(signal.SIGINT, signal.SIG_IGN)   # un segundo Ctrl+C no corta el cierre a medias
+    signal.signal(signal.SIGTERM, signal.SIG_IGN)
+    parar.set()                    # 1. todos dejan de aceptar trabajo
+    cola_preguntas.put(None)       # 2. despierta al proceso IA si estaba esperando
+    ia.join(timeout=5)
+    forzado = ia.is_alive()
+    if forzado:                    # p. ej. esperando la primera palabra de Ollama
+        ia.terminate()             #    cerrar su conexión hace que Ollama deje de generar
+        ia.join(timeout=2)
+    cola_respuestas.put(None)      # 3. el hilo de respuestas procesa lo pendiente, apaga el LED y sale
+    for h in hilos:
+        if h.name != "registro":
+            h.join(timeout=3)
+    if cola_registro is not None:  # 4. el registro guarda lo último que le hayan mandado y cierra la base de datos
+        cola_registro.put(None)
+    for h in hilos:
+        h.join(timeout=3)
+    vivos = [h.name for h in hilos if h.is_alive()]
+    led.off()                      # 5. LED apagado y GPIO liberados
+    led.close()
+    pulsador.close()
+    for cola in (cola_preguntas, cola_respuestas):
+        cola.close()
+        cola.cancel_join_thread()  # no esperar a datos que ya nadie va a leer
+    ok = not vivos and not ia.is_alive()
+    print("Cierre: hilos " + ("terminados" if not vivos else f"SIN TERMINAR: {', '.join(vivos)}")
+          + f" · proceso IA {'terminado a la fuerza' if forzado else 'terminado'} (código {ia.exitcode})"
+          + " · LED apagado · GPIO liberados", flush=True)
+    return 0 if ok else 1
 
 
 if __name__ == "__main__":
