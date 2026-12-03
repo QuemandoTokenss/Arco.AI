@@ -16,10 +16,15 @@ from arco.termica import ALERTA_FIRMWARE, SIN_SENSOR, ProteccionTermica, leer_te
 from conftest import APUNTES
 
 
+# Estos dobles usan funciones locales que no se pueden serializar.
+contexto_ia = mp.get_context("fork") if "fork" in mp.get_all_start_methods() else None
+pytestmark = pytest.mark.skipif(contexto_ia is None, reason="Los dobles de proceso necesitan fork")
+
+
 class TermicaFija:
     """Sensor simulado que se puede cambiar desde la prueba (sin archivos)."""
     def __init__(self, valor):
-        self.valor = mp.Value("d", valor)
+        self.valor = contexto_ia.Value("d", valor)
 
     def __call__(self):
         return self.valor.value
@@ -55,9 +60,9 @@ def limpiar_procesos():
 
 
 def arrancar_ia(**extra):
-    preguntas, respuestas, parar = mp.Queue(), mp.Queue(), mp.Event()
-    p = mp.Process(target=proceso_ia, args=(preguntas, respuestas, str(APUNTES), parar),
-                   kwargs=extra)
+    preguntas, respuestas, parar = contexto_ia.Queue(), contexto_ia.Queue(), contexto_ia.Event()
+    p = contexto_ia.Process(target=proceso_ia, args=(preguntas, respuestas, str(APUNTES), parar),
+                           kwargs=extra)
     p.start()
     _procesos.append((p, preguntas, parar))
     return p, preguntas, respuestas, parar
@@ -212,6 +217,7 @@ def placa():
 def test_hilos_pulsador_respuestas_y_led(placa):
     led, pulsador = placa
     estado = Estado()
+    estado.marcar_activo(7)               # hay un alumno usando la web: las pulsaciones son suyas
     cola_preguntas, cola_respuestas = queue.Queue(), queue.Queue()
     parar = threading.Event()
     hilos = [
@@ -223,7 +229,8 @@ def test_hilos_pulsador_respuestas_y_led(placa):
         h.start()
 
     simular_pulsacion(pulsador)
-    pid, texto, detalle, tema = cola_preguntas.get(timeout=2)
+    pid, texto, detalle, tema, origen, usuario = cola_preguntas.get(timeout=2)
+    assert (origen, usuario) == ("pulsador", 7)                      # la pregunta es del alumno activo
     assert (texto, detalle, tema) == ("¿Qué es la caché?", False, "memoria_cache")
     assert estado.foto()["pulsaciones"] == 1 and estado.foto()["mensajes"][0]["origen"] == "pulsador"
 
@@ -248,6 +255,7 @@ def test_cierre_con_el_pulsador_mantenido(placa):
     """Si se cierra con el botón apretado, el hilo NO se queda esperando a que lo suelten."""
     _, pulsador = placa
     estado, cola, parar = Estado(), queue.Queue(), threading.Event()
+    estado.marcar_activo(7)
     h = threading.Thread(target=hilo_pulsador, args=(pulsador, cola, estado, [("t", "¿P?")], parar))
     h.start()
     pulsador.pin.drive_low()                                          # apretado y sin soltar
@@ -264,6 +272,7 @@ def test_cierre_con_el_pulsador_mantenido(placa):
 def test_pulsaciones_rapidas_no_desbordan_la_cola(placa):
     _, pulsador = placa
     estado = Estado(max_pendientes=3)
+    estado.marcar_activo(7)
     cola, parar = queue.Queue(), threading.Event()
     h = threading.Thread(target=hilo_pulsador, args=(pulsador, cola, estado, [("t", "¿P?")], parar))
     h.start()
@@ -281,6 +290,7 @@ def test_pulsaciones_rapidas_no_desbordan_la_cola(placa):
 def test_led_sigue_encendido_si_quedan_preguntas(placa):
     led, _ = placa
     estado = Estado()
+    estado.marcar_activo(7)               # hay un alumno usando la web: las pulsaciones son suyas
     cola = queue.Queue()
     h = threading.Thread(target=hilo_respuestas, args=(cola, estado, led))
     h.start()
@@ -300,7 +310,7 @@ def test_lanzar_repaso_respeta_el_tema():
     preguntas = [("cache", "¿Caché?"), ("virtual", "¿TLB?")]
     for _ in range(10):
         lanzar_repaso(estado, cola, preguntas, "repaso", tema="virtual")
-        assert cola.get_nowait()[1:] == ("¿TLB?", False, "virtual")
+        assert cola.get_nowait()[1:] == ("¿TLB?", False, "virtual", "repaso", None)
 
 
 def test_sensor_de_archivo_en_proceso(tmp_path):
@@ -461,7 +471,7 @@ def test_ollama_sin_texto_es_error_y_puede_reintentar(ollama_falso):
 
 
 def test_cancelar_en_cola_no_llama_a_ollama_y_libera_la_plaza(ollama_falso):
-    cancelacion = Cancelaciones(mp.Array("Q", 3))
+    cancelacion = Cancelaciones(contexto_ia.Array("Q", 3))
     estado = Estado(cancelacion=cancelacion)
     primero = estado.nueva_pregunta("¿Qué es la caché?", "web")
     segundo = estado.nueva_pregunta("¿Qué es la TLB?", "web")
@@ -504,4 +514,19 @@ def test_saludo_usa_ollama_sin_inventar_fuentes(ollama_falso):
     mensajes = recoger(respuestas)
     assert mensajes[0][2] == {"modo": "sin_apuntes", "fuentes": []}
     assert len(ollama_falso.peticiones) == 1
+    apagar(p, preguntas, parar)
+
+
+def test_contexto_del_chat_separado_por_usuario(ollama_falso):
+    """Las continuaciones («sí, explícamelo») usan SOLO la conversación del mismo usuario."""
+    p, preguntas, respuestas, parar = arrancar_ia(motor=MotorOllama(ollama_falso.url),
+                                                  termica=ProteccionTermica(lambda: 50.0))
+    esperar_tipo(respuestas, "motor")
+    preguntas.put((1, "qué es la caché", False, None, "web", 1)); recoger(respuestas)         # usuario 1
+    preguntas.put((2, "qué es la TLB", False, None, "web", 2)); recoger(respuestas)           # usuario 2
+    preguntas.put((3, "sí, explícamelo", False, None, "web", 2)); recoger(respuestas)         # usuario 2 continúa
+    contenido = " ".join(m["content"] for m in ollama_falso.peticiones[-1]["messages"])
+    assert "qué es la TLB" in contenido and "qué es la caché" not in contenido
+    preguntas.put((4, "sí, explícamelo", False, None, "web", 3))                              # usuario 3, sin historia
+    assert recoger(respuestas)[0][2]["modo"] == "sin_apuntes"                                # no hereda nada ajeno
     apagar(p, preguntas, parar)

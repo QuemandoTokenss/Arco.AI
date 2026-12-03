@@ -89,11 +89,22 @@ def navegador():
         b.close()
 
 
-def abrir(navegador, url, ancho=1280, alto=800, **opciones):
+def entrar(pg, url, usuario="alumno", clave="clave-de-prueba-1"):
+    """Abre sesión por la API (page.request comparte las cookies con la página)."""
+    csrf = pg.request.get(url + "/api/auth/yo").json()["csrf"]
+    datos = {"usuario": usuario, "contrasena": clave, "confirmar": clave}
+    r = pg.request.post(url + "/api/auth/registro", data=datos, headers={"X-CSRF-Token": csrf})
+    if r.status == 409:
+        r = pg.request.post(url + "/api/auth/entrar", data=datos, headers={"X-CSRF-Token": csrf})
+    assert r.ok, r.text()
+
+
+def abrir(navegador, url, ancho=1280, alto=800, usuario="alumno", **opciones):
     # wait_for_function de Playwright evalúa texto (eval) y la CSP de ARCO.AI lo prohíbe, como debe.
     # Por eso estas pruebas la saltan; test_csp_real abre la web CON la CSP y comprueba que nada choca.
     opciones.setdefault("bypass_csp", True)
     pg = navegador.new_page(viewport={"width": ancho, "height": alto}, **opciones)
+    entrar(pg, url, usuario)
     pg.errores = []
     pg.on("console", lambda m: pg.errores.append(m.text)
           if m.type == "error" and "status of 4" not in m.text and "status of 5" not in m.text else None)
@@ -139,8 +150,7 @@ def test_primera_visita_portada(pagina):
     assert titulos == ["Rendimiento", "Memoria caché", "Memoria virtual", "Paralelismo"]
     assert caja(pg, "#chip")["width"] >= 180           # el procesador es el protagonista
     assert pg.locator("#zocalo #chip").count() == 1
-    pg.wait_for_function("document.querySelectorAll('#comprobaciones span').length === 4")
-    assert "38 apartados con referencia a ALUD" in pg.inner_text("#comprobaciones")
+    assert pg.locator("#comprobaciones").count() == 0                  # la portada ya no lleva la línea de comprobaciones
     assert estado(pg) == "listo"
     assert pg.locator(".consola").is_hidden()
 
@@ -204,10 +214,77 @@ def test_repaso_por_tema_con_velo(pagina):
 def test_pulsador_simulado(pagina):
     pg = pagina
     n = pg.locator(".msg.ia").count()
+    pg.click("#abrirCentro")
     pg.click("#pulsador")
     pg.wait_for_function("document.getElementById('pulsadorTexto').textContent.startsWith('Pulsado')")
+    pg.keyboard.press("Escape")
     esperar_respuesta(pg, n + 1)
     assert "Pulsador de la placa" in pg.locator(".msg.alumno.repaso").last.inner_text()
+
+
+def test_diagnostico_simulado_respeta_cuentas(navegador, tmp_path):
+    proc, url = arrancar(5191, "simulado", ARCO_SEGUNDO_MODULO="1", ARCO_DB=str(tmp_path / "pulsadores.db"))
+    paginas = []
+    try:
+        for modulo, nombre in ((1, "alumno_uno"), (2, "alumno_dos")):
+            pagina = abrir(navegador, url, ancho=390, alto=844, usuario=nombre)
+            paginas.append(pagina)
+            pagina.locator("#abrirCentro").click()
+            pagina.get_by_role("button", name="Probar pulsadores").click()
+            panel = pagina.get_by_role("dialog", name="Prueba de pulsadores")
+            panel.get_by_role("button", name=f"Simular pulsador {modulo}").click()
+            sync_api.expect(panel.locator(f'[data-modulo="{modulo}"] .cuenta-pulsador')).to_have_text(
+                "1 detectadas · 1 enviadas al tutor"
+            )
+            elemento = panel.locator("#eventosPulsador li")
+            sync_api.expect(elemento).to_have_text(f"#{modulo} · Módulo {modulo} · repaso enviado")
+            pagina.keyboard.press("Escape")
+            esperar_respuesta(pagina, 1)
+            sync_api.expect(pagina.locator(".msg.ia")).to_have_count(1)
+            assert pagina.errores == []
+        assert paginas[0].request.get(url + "/api/estado").json()["ids"] == [1]
+        assert paginas[1].request.get(url + "/api/estado").json()["ids"] == [2]
+    finally:
+        for pagina in paginas:
+            pagina.close()
+        parar(proc)
+
+
+def test_pulsador_navega_y_responde_en_el_test(navegador, tmp_path):
+    proc, url = arrancar(5192, "simulado", ARCO_DB=str(tmp_path / "test-pulsador.db"))
+    pg = None
+    try:
+        pg = abrir(navegador, url, usuario="pulsador_test")
+        pg.click("#abrirProgreso")
+        pg.click("[data-test=memoria_cache]")
+        sync_api.expect(pg.locator("[data-control-estado]")).to_have_text("Pulsador listo.")
+        csrf = pg.request.get(url + "/api/auth/yo").json()["csrf"]
+
+        def pulsar(mantener=False):
+            respuesta = pg.request.post(url + "/api/simular-pulsador",
+                                        data={"mantener": mantener}, headers={"X-CSRF-Token": csrf})
+            assert respuesta.ok
+
+        sync_api.expect(pg.locator(".test-opcion.en-foco b")).to_have_text("A")
+        for letra in ("B", "C"):
+            pulsar()
+            sync_api.expect(pg.locator(".test-opcion.en-foco b")).to_have_text(letra)
+        assert pg.request.get(url + "/api/progreso").json()["respondidas"] == 0
+        pulsar(mantener=True)
+        sync_api.expect(pg.locator(".test-correccion.bien, .test-correccion.mal")).to_be_visible()
+        assert pg.request.get(url + "/api/progreso").json()["respondidas"] == 1
+        assert pg.request.get(url + "/api/estado").json()["mensajes"] == []
+        pulsar(mantener=True)
+        sync_api.expect(pg.locator("#progresoTitulo")).to_have_text("Pregunta 2 de 6")
+        sync_api.expect(pg.locator(".test-opcion.en-foco b")).to_have_text("A")
+        pg.click("[data-salir]")
+        pulsar()
+        esperar_respuesta(pg, 1)
+        assert pg.errores == []
+    finally:
+        if pg is not None:
+            pg.close()
+        parar(proc)
 
 
 def test_cajon_de_apuntes_y_teclado(pagina):
@@ -254,7 +331,10 @@ def test_fallo_de_ollama_y_reconexion(navegador):
     try:
         pg = abrir(navegador, url)
         esperar_estado(pg, "error")
-        assert pg.locator("#comprobar").is_visible()
+        pg.click("#abrirCentro")                                 # modo estudio: «Volver a comprobar» está en el centro
+        assert pg.locator("#cComprobar").is_visible()
+        pg.keyboard.press("Escape")
+        pg.wait_for_function("!document.getElementById('dialogoCentro').open")
         pg.fill("#pregunta", "¿Qué es el CPI?")
         pg.keyboard.press("Enter")
         pg.wait_for_selector(".msg.ia.error")
@@ -263,8 +343,10 @@ def test_fallo_de_ollama_y_reconexion(navegador):
         # Ollama vuelve: «Volver a comprobar» y «Reintentar»
         falso = servir_ollama(_OllamaFalso, 11972)
         try:
-            pg.click("#comprobar")
+            pg.click("#abrirCentro")
+            pg.click("#cComprobar")
             esperar_estado(pg, "listo")
+            pg.keyboard.press("Escape")
             pg.locator(".msg.ia.error .reintentar").click()
             pg.wait_for_selector(".msg.ia.ok")
             assert "bloques" in pg.locator(".msg.ia.ok").last.inner_text()
@@ -378,18 +460,22 @@ def test_bloques_del_diagrama_dicen_que_codigo_son(pagina):
     pg = pagina
     etiquetas = pg.evaluate("[...document.querySelectorAll('#chip .bloque')].map(b => b.getAttribute('aria-label'))")
     assert len(etiquetas) == 13 and all(etiquetas)
+    pg.click("#abrirCentro")
     pg.focus("#bRegistro")
     assert "arco/registro.py" in pg.inner_text("#dadoInfo")
     pg.focus("#bVigilante")
     assert "Vigilante" in pg.inner_text("#dadoInfo")
-    assert "metáfora" in pg.inner_text(".dado-leyenda")
+    assert pg.locator(".dado-leyenda").count() == 0                    # sin leyenda: la metáfora la explica cada bloque
+    pg.focus("#bCache")
+    assert "Metáfora" in pg.inner_text("#dadoInfo")
 
 
 def test_ampliar_el_diagrama(pagina):
     pg = pagina
     pg.evaluate("document.documentElement.dataset.modo === 'conversacion' || document.querySelector('.modulo .ejemplo').click()")
     pg.wait_for_function("document.documentElement.dataset.modo === 'conversacion'")
-    pg.click("#ampliarDado")
+    pg.evaluate("document.querySelector('#interruptorPanel').click()")   # modo monitorización
+    pg.click("#ranuraDado")
     assert pg.locator("#ranuraAmpliada #chip").count() == 1
     assert caja(pg, "#chip")["width"] > 400
     pg.keyboard.press("Escape")
@@ -522,6 +608,7 @@ def test_avisos_de_fiabilidad_y_copiar(navegador):
 def test_csp_real(navegador, servidor):
     """Con la Content-Security-Policy activa: carga, laboratorio (import dinámico), historial y una pregunta."""
     pg = navegador.new_page(viewport={"width": 1366, "height": 768})
+    entrar(pg, servidor)
     avisos = []
     pg.on("console", lambda m: avisos.append(m.text) if m.type in ("error", "warning") else None)
     pg.on("pageerror", lambda e: avisos.append(str(e)))
@@ -535,6 +622,9 @@ def test_csp_real(navegador, servidor):
     pg.click("#abrirHistorial")
     pg.wait_for_selector("#historial dl, #historial .vacio")
     pg.keyboard.press("Escape")
+    pg.click("#abrirProgreso")                                       # import dinámico de progreso.js con la CSP
+    pg.wait_for_selector(".prog-temas .prog-tema")
+    pg.click("#cerrarProgreso")
     n = pg.locator(".msg.ia.ok").count()
     pg.fill("#pregunta", "¿Qué es la memoria virtual?")
     pg.keyboard.press("Enter")
@@ -576,3 +666,197 @@ def test_cancelar_antes_del_primer_token(navegador):
         parar(proc)
         falso.shutdown()
         falso.server_close()
+
+
+# ---------------------------------------------------------------- centro de control y modo estudio
+def peticiones_metricas(pg):
+    lista = []
+    pg.on("request", lambda r: lista.append(time.time()) if "/api/metricas" in r.url else None)
+    return lista
+
+
+def a_conversacion(pg):
+    pg.evaluate("document.documentElement.dataset.modo === 'conversacion' || document.querySelector('.modulo .ejemplo').click()")
+    pg.wait_for_function("document.documentElement.dataset.modo === 'conversacion'")
+
+
+def test_modo_estudio_por_defecto(pagina):
+    pg = pagina
+    a_conversacion(pg)
+    assert pg.evaluate("document.documentElement.classList.contains('panel-lateral')") is False
+    assert pg.locator(".instrumentos").is_hidden()
+    assert caja(pg, ".mensajes")["width"] > 900                     # el chat aprovecha el hueco del panel
+    assert pg.locator("#ampliarDado").count() == 0
+    assert pg.get_attribute("#interruptorPanel", "aria-checked") == "false"
+
+
+def test_centro_de_control_abre_y_cierra(pagina):
+    pg = pagina
+    a_conversacion(pg)
+    mensajes = pg.locator(".msg").count()
+    for cerrar in ("escape", "x", "fuera"):
+        pg.click("#abrirCentro")
+        assert pg.evaluate("document.getElementById('dialogoCentro').open")
+        pg.wait_for_function("/^\\d+$/.test(document.getElementById('cCpu').textContent)")   # datos reales de /api/metricas
+        assert pg.locator("#ranuraCentro #chip").count() == 1
+        c = caja(pg, "#dialogoCentro")
+        assert c["width"] < 1280 and c["height"] < 800                 # no ocupa toda la pantalla
+        if cerrar == "escape":
+            pg.keyboard.press("Escape")
+        elif cerrar == "x":
+            pg.click("#cerrarCentro")
+        else:
+            pg.mouse.click(5, 795)
+        pg.wait_for_function("!document.getElementById('dialogoCentro').open")
+        assert pg.locator("#ranuraDado #chip").count() == 1           # el chip vuelve a su sitio
+    assert pg.locator(".msg").count() == mensajes                       # la conversación sigue intacta
+
+
+def test_interruptor_del_panel_y_preferencia(pagina):
+    pg = pagina
+    a_conversacion(pg)
+    n = pg.locator(".msg").count()
+    pg.click("#abrirCentro")
+    pg.click("#interruptorPanel")
+    assert pg.get_attribute("#interruptorPanel", "aria-checked") == "true"
+    pg.keyboard.press("Escape")
+    pg.wait_for_function("!document.getElementById('dialogoCentro').open")
+    assert pg.locator(".instrumentos").is_visible()
+    assert pg.locator("#ranuraDado #chip").is_visible()
+    assert pg.locator(".ranura-dado .dado-pie").is_hidden()            # sin explicación ni leyenda en el panel compacto
+    assert pg.locator(".msg").count() == n
+    pg.reload()
+    pg.wait_for_selector(".modulo", state="attached")
+    assert pg.evaluate("document.documentElement.classList.contains('panel-lateral')")   # se recuerda
+    pg.click("#abrirCentro")
+    pg.click("#interruptorPanel")
+    pg.keyboard.press("Escape")
+    pg.reload()
+    pg.wait_for_selector(".modulo", state="attached")
+    assert not pg.evaluate("document.documentElement.classList.contains('panel-lateral')")
+
+
+def test_placa_del_panel_abre_el_diagrama(pagina):
+    pg = pagina
+    a_conversacion(pg)
+    pg.evaluate("document.querySelector('#interruptorPanel').click()")
+    assert pg.evaluate("document.getElementById('dado').inert")        # sin selección de bloques en el panel
+    assert pg.get_attribute("#ranuraDado", "title") == "Explorar Raspberry Pi"
+    pg.focus("#ranuraDado")
+    pg.keyboard.press("Enter")
+    assert pg.locator("#ranuraAmpliada #chip").count() == 1
+    assert not pg.evaluate("document.getElementById('dado').inert")   # en el ampliado sí se exploran los bloques
+    pg.focus("#bVigilante")
+    assert "Vigilante" in pg.inner_text("#dadoInfo")
+    pg.keyboard.press("Escape")
+    pg.wait_for_function("document.querySelector('#ranuraDado #chip') !== null")
+
+
+def test_telemetria_solo_cuando_se_ve(pagina):
+    pg = pagina
+    a_conversacion(pg)
+    lista = peticiones_metricas(pg)
+    pg.wait_for_timeout(4500)
+    assert lista == []                                                   # modo estudio: ninguna petición
+    pg.click("#abrirCentro")
+    pg.wait_for_function("document.getElementById('dialogoCentro').open")
+    pg.wait_for_timeout(600)
+    assert len(lista) == 1                                               # al abrir, al momento
+    pg.evaluate("document.querySelector('#interruptorPanel').click()")  # panel y centro a la vez
+    pg.wait_for_timeout(6200)
+    assert 3 <= len(lista) <= 5                                          # un solo reloj de 2 s, sin duplicados
+    pg.keyboard.press("Escape")
+    pg.evaluate("document.querySelector('#interruptorPanel').click() || true")
+    pg.wait_for_function("!document.getElementById('dialogoCentro').open")
+
+
+def test_placa_de_la_portada_abre_el_diagrama(pagina):
+    pg = pagina
+    if pg.evaluate("document.documentElement.dataset.modo") != "portada":
+        pg.click(".marca")                                               # el logo lleva a la portada
+    pg.wait_for_function("document.querySelector('#zocalo #chip') !== null")
+    assert pg.evaluate("document.getElementById('dado').inert")          # sin selección de bloques en la portada
+    assert pg.locator("#zocalo .dado-pie").is_hidden()                   # ni descripción debajo
+    pg.click("#zocalo")
+    assert pg.locator("#ranuraAmpliada #chip").count() == 1
+    pg.focus("#bOllama")
+    assert "Ollama" in pg.inner_text("#dadoInfo")                        # la explicación está en el ampliado
+    pg.keyboard.press("Escape")
+    pg.wait_for_function("document.querySelector('#zocalo #chip') !== null")
+    assert pg.evaluate("document.getElementById('dado').inert")
+    assert pg.locator(".modulo").count() == 4
+
+
+def test_boton_raspberry_a_la_derecha(pagina):
+    pg = pagina
+    assert pg.evaluate("document.querySelector('.barra').lastElementChild.id") == "abrirCentro"
+    assert caja(pg, "#abrirCentro")["x"] > caja(pg, ".estado-barra")["x"]
+
+
+# ---------------------------------------------------------------- acceso, Mi progreso y tests
+def test_pantalla_de_acceso_registro_y_errores(navegador, servidor):
+    pg = navegador.new_page(viewport={"width": 1280, "height": 800})
+    errores = []
+    pg.on("pageerror", lambda e: errores.append(str(e)))
+    pg.goto(servidor)
+    assert pg.url.endswith("/entrar")                                  # sin sesión: pantalla de acceso
+    pg.fill("#usuario", "nadie")
+    pg.fill("#contrasena", "clave-incorrecta")
+    pg.click("#enviarAcceso")
+    pg.wait_for_selector("#errorAcceso:not([hidden])")
+    assert "incorrectos" in pg.inner_text("#errorAcceso")
+    pg.click("#tabRegistro")
+    assert pg.locator("#campoConfirmar").is_visible()
+    pg.fill("#usuario", "nuevo_alumno")
+    pg.fill("#contrasena", "clave-de-prueba-1")
+    pg.fill("#confirmar", "otra-distinta-1")
+    pg.click("#enviarAcceso")
+    assert "no coinciden" in pg.inner_text("#errorAcceso")             # aviso antes de enviar
+    pg.click(".ojo[data-para=contrasena]")
+    assert pg.get_attribute("#contrasena", "type") == "text"           # mostrar contraseña
+    pg.fill("#confirmar", "clave-de-prueba-1")
+    pg.click("#enviarAcceso")
+    pg.wait_for_url(servidor + "/")
+    pg.wait_for_selector(".modulo", state="attached")
+    assert "nuevo_alumno" in pg.inner_text("#titulo")                  # bienvenida personalizada
+    pg.click("#botonUsuario")
+    pg.click("#menuSalir")
+    pg.wait_for_url("**/entrar")
+    assert errores == []
+    pg.close()
+
+
+def test_mi_progreso_y_un_test_completo(navegador, servidor):
+    pg = abrir(navegador, servidor, usuario="estudiante_test")
+    pg.click("#abrirProgreso")
+    pg.wait_for_selector(".prog-bienvenida")                           # usuario nuevo: estado inicial sin datos
+    assert pg.locator(".prog-tema").count() == 4
+    assert "Sin evaluar" in pg.inner_text(".prog-resumen")
+    pg.click("[data-test=memoria_cache]")
+    for i in range(6):
+        pg.wait_for_selector(".test-opcion")
+        pg.locator(".test-opcion").first.click()
+        pg.wait_for_selector(".test-correccion.bien, .test-correccion.mal")
+        assert pg.locator(".test-opcion.correcta").count() == 1
+        pg.click("[data-siguiente]")
+    pg.wait_for_selector(".test-final")
+    pg.click("[data-panel]")
+    pg.wait_for_selector(".prog-temas")
+    tarjeta = pg.locator(".prog-tema", has_text="Memoria caché")
+    assert "6/12 preguntas distintas" in tarjeta.inner_text()
+    assert pg.locator(".prog-ultimas li").count() == 6
+    assert pg.errores == []
+    pg.close()
+
+
+def test_dos_usuarios_no_ven_lo_mismo(navegador, servidor):
+    a = abrir(navegador, servidor, usuario="usuaria_a")
+    b = abrir(navegador, servidor, usuario="usuario_b")
+    a.fill("#pregunta", "¿Qué es el CPI?")
+    a.keyboard.press("Enter")
+    a.wait_for_selector(".msg.ia.ok")
+    b.wait_for_timeout(800)
+    assert b.locator(".msg").count() == 0                              # B no ve la conversación de A
+    assert b.evaluate("document.documentElement.dataset.modo") == "portada"
+    a.close()
+    b.close()

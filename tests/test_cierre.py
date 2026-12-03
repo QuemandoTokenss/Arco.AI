@@ -17,7 +17,7 @@ from pathlib import Path
 import psutil
 import pytest
 
-from conftest import _OllamaFalso
+from conftest import _OllamaFalso, sesion_http
 
 RAIZ = Path(__file__).resolve().parent.parent
 pytestmark = pytest.mark.skipif(sys.platform != "linux", reason="señales POSIX")
@@ -34,7 +34,7 @@ def arrancar(puerto, ia_url="simulado", heredar_sigint_ignorado=False):
                             start_new_session=True)  # su propio grupo, como en una terminal
     for _ in range(60):
         try:
-            urllib.request.urlopen(f"http://127.0.0.1:{puerto}/api/estado", timeout=1)
+            urllib.request.urlopen(f"http://127.0.0.1:{puerto}/api/auth/yo", timeout=1)
             break
         except OSError:
             time.sleep(0.2)
@@ -48,7 +48,10 @@ def comprobar_cierre(proc, hijos, limite=10):
     assert proc.returncode == 0, salida
     assert "Cierre: hilos terminados" in salida and "LED apagado" in salida, salida
     for h in hijos:
-        assert not h.is_running() or h.status() == psutil.STATUS_ZOMBIE, f"queda vivo {h.pid}"
+        try:
+            assert not h.is_running() or h.status() == psutil.STATUS_ZOMBIE, f"queda vivo {h.pid}"
+        except psutil.NoSuchProcess:
+            pass  # El proceso puede desaparecer entre is_running() y status().
     return salida
 
 
@@ -78,18 +81,21 @@ def test_cierre_con_una_respuesta_en_marcha():
         retardo = 0.1                      # 20 s de respuesta
     ollama = ThreadingHTTPServer(("127.0.0.1", 0), Lento)
     threading.Thread(target=ollama.serve_forever, daemon=True).start()
+    proc = None
     try:
         proc, hijos = arrancar(5183, f"http://127.0.0.1:{ollama.server_port}")
         peticion = urllib.request.Request("http://127.0.0.1:5183/api/preguntar", method="POST",
                                           data=b'{"texto": "\\u00bfQu\\u00e9 es la cach\\u00e9?"}',
                                           headers={"Content-Type": "application/json"})
-        urllib.request.urlopen(peticion, timeout=5)
+        sesion_http("http://127.0.0.1:5183")(peticion, timeout=5)
         time.sleep(1.5)                    # ya está escribiendo
         inicio = time.monotonic()
         proc.send_signal(signal.SIGTERM)
         comprobar_cierre(proc, hijos)
         assert time.monotonic() - inicio < 8
     finally:
+        if proc is not None and proc.poll() is None:   # si algo falla antes, no dejar el servidor huérfano
+            proc.kill()
         ollama.shutdown()
 
 
@@ -119,14 +125,17 @@ def test_caida_de_p2_libera_la_cola_y_rechaza_nuevas_preguntas():
     url = f"http://127.0.0.1:{puerto}"
     peticion = urllib.request.Request(url + "/api/preguntar", data=b'{"texto":"Que es la TLB"}',
                                       headers={"Content-Type": "application/json"})
+    abrir = sesion_http(url)
     try:
-        with urllib.request.urlopen(peticion, timeout=5) as r:
+        with abrir(peticion, timeout=5) as r:
             assert r.status == 200
-        for h in hijos:
-            h.kill()
+        with abrir("/api/metricas", timeout=2) as r:
+            procesos = json.load(r)["procesos"]
+        pid_ia, = next(proceso["pids"] for proceso in procesos if proceso["id"] == "ia")
+        psutil.Process(pid_ia).kill()
         limite = time.monotonic() + 6
         while time.monotonic() < limite:
-            with urllib.request.urlopen(url + "/api/estado", timeout=2) as r:
+            with abrir("/api/estado", timeout=2) as r:
                 vista = json.load(r)
             if vista["ia_detenida"]:
                 break
@@ -135,7 +144,7 @@ def test_caida_de_p2_libera_la_cola_y_rechaza_nuevas_preguntas():
         assert vista["pendientes"] == 0 and not vista["led"]
         assert any(m["estado"] == "error" for m in vista["mensajes"] if m["rol"] == "ia")
         with pytest.raises(HTTPError) as fallo:
-            urllib.request.urlopen(peticion, timeout=2)
+            abrir(peticion, timeout=2)
         assert fallo.value.code == 503
     finally:
         proc.terminate()
