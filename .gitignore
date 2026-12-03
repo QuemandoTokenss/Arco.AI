@@ -1,0 +1,15 @@
+# Datos reales y secretos: nunca al repositorio
+*.db
+*.db-wal
+*.db-shm
+*.db-journal
+datos/
+copias/
+secreto_sesiones
+*.secreto
+.env
+# Entornos y cachés
+__pycache__/
+*.pyc
+.venv/
+.pytest_cache/

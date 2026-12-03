@@ -8,15 +8,16 @@ Seguridad (la web solo escucha en 127.0.0.1, dentro de la propia placa):
   - Como mucho 8 esperas largas a la vez: nadie puede agotar los hilos de Flask.
 """
 import os
+import re
 import threading
 from pathlib import Path
 
-from flask import Flask, jsonify, request, send_from_directory
+from flask import Flask, g, jsonify, redirect, request, send_from_directory
 from werkzeug.exceptions import HTTPException
 
-from . import VERSION, metricas, registro as registro_db, termica
+from . import VERSION, administracion, aprendizaje, bd, cuentas, metricas, registro as registro_db, termica
 from .estado import ColaLlena, EquipoCaliente, PreguntaDuplicada, ProcesoIADetenido, TelemetriaBloqueada
-from .hardware import modelo_placa, simular_pulsacion
+from .hardware import MANTENER_PULSADOR, modelo_placa, simular_pulsacion
 from .hilos import lanzar_repaso
 
 ESTATICOS = Path(__file__).parent / "static"
@@ -58,18 +59,36 @@ def rechazo(error, estado):
 
 
 def crear_app(estado, cola_preguntas, biblioteca, pulsador=None, simulado=False, pines=(17, 27), pid_ia=None,
-              aviso_gpio=None, registro=None, comprobacion=None):
+              aviso_gpio=None, registro=None, comprobacion=None, ruta_db=None, pulsador_extra=None,
+              pines_extra=(23, 22), aviso_modulo_extra=None, al_fallar_test=None):
     app = Flask(__name__, static_folder=str(ESTATICOS), static_url_path="/static")
+    ruta_db = ruta_db or (registro[0] if registro else registro_db.RUTA)
+    bd.migrar(ruta_db, biblioteca)        # esquema y banco de preguntas al día; nunca borra datos
     app.config["MAX_CONTENT_LENGTH"] = 16 * 1024
     preguntas = biblioteca.todas_las_preguntas()
     permitidos = hosts_permitidos()
     esperas = threading.BoundedSemaphore(MAX_ESPERAS)
+    modulos = [{"numero": 1, "pin_led": pines[0], "pin_pulsador": pines[1]}]
+    if pulsador_extra is not None:
+        modulos.append({"numero": 2, "pin_led": pines_extra[0], "pin_pulsador": pines_extra[1]})
 
     @app.before_request
     def solo_local():
         if permitidos is not None and request.host.rsplit(":", 1)[0] not in permitidos \
                 and request.host not in permitidos:
             return jsonify(error="Host no permitido."), 403
+
+    app.limitadores = cuentas.instalar(app, ruta_db, al_inhabilitar=estado.olvidar_usuario)
+    administracion.instalar(app, ruta_db, app.limitadores, ESTATICOS, estado)
+    aprendizaje.instalar(app, ruta_db, al_fallar_test)
+
+    @app.before_request
+    def anotar_usuario_activo():
+        if g.get("usuario") and not g.usuario["administrador"]:
+            estado.marcar_activo(g.usuario["id"])    # dueño de las pulsaciones del botón físico
+
+    def uid():
+        return g.usuario["id"]
 
     @app.after_request
     def cabeceras(respuesta):
@@ -96,7 +115,17 @@ def crear_app(estado, cola_preguntas, biblioteca, pulsador=None, simulado=False,
 
     @app.get("/")
     def inicio():
+        if not g.usuario:
+            return redirect("/entrar")
+        if g.usuario["administrador"]:
+            return redirect("/admin")
         return send_from_directory(ESTATICOS, "index.html")
+
+    @app.get("/entrar")
+    def pantalla_entrar():
+        if g.usuario:
+            return redirect("/")
+        return send_from_directory(ESTATICOS, "entrar.html")
 
     @app.get("/api/sistema")
     def sistema():
@@ -107,6 +136,8 @@ def crear_app(estado, cola_preguntas, biblioteca, pulsador=None, simulado=False,
                        placa=placa,
                        preguntas=len(preguntas), simulado=simulado,
                        pin_led=pines[0], pin_pulsador=pines[1],
+                       modulos_pulsador=modulos, aviso_modulo_extra=aviso_modulo_extra,
+                       mantener_pulsador_s=MANTENER_PULSADOR,
                        sensor=termica.leer_temperatura() is not None,
                        sensor_simulado=os.environ.get("ARCO_SENSOR_SIMULADO") == "1",
                        sensor_obligatorio=estado.sensor_obligatorio,
@@ -129,7 +160,7 @@ def crear_app(estado, cola_preguntas, biblioteca, pulsador=None, simulado=False,
         datos = request.get_json(silent=True)
         if not isinstance(datos, dict) or not isinstance(datos.get("sesion"), str):
             return jsonify(error="Falta la sesión actual de ARCO.AI."), 400
-        if not estado.solicitar_cancelacion(pid, datos["sesion"]):
+        if not estado.solicitar_cancelacion(pid, datos["sesion"], usuario=uid()):
             return jsonify(error="La respuesta ya no está en curso."), 409
         return jsonify(ok=True), 202
 
@@ -159,12 +190,12 @@ def crear_app(estado, cola_preguntas, biblioteca, pulsador=None, simulado=False,
             return jsonify(error=f"La pregunta debe tener entre 1 y {MAX_LONGITUD} caracteres."), 400
         detalle = bool(datos.get("detalle"))
         try:
-            pid = estado.nueva_pregunta(texto, "web", detalle, evitar_duplicado=True)
+            pid = estado.nueva_pregunta(texto, "web", detalle, evitar_duplicado=True, usuario=uid())
         except PreguntaDuplicada as error:
             return jsonify(id=error.args[0])
         except (ColaLlena, EquipoCaliente, ProcesoIADetenido, TelemetriaBloqueada) as error:
             return rechazo(error, estado)
-        cola_preguntas.put((pid, texto, detalle, None, "web"))
+        cola_preguntas.put((pid, texto, detalle, None, "web", uid()))   # el usuario separa el contexto del chat
         return jsonify(id=pid)
 
     @app.post("/api/repaso")
@@ -176,7 +207,7 @@ def crear_app(estado, cola_preguntas, biblioteca, pulsador=None, simulado=False,
         if tema is not None and (not isinstance(tema, str) or tema not in biblioteca.temas):
             return jsonify(error="Ese tema no existe."), 400
         try:
-            return jsonify(id=lanzar_repaso(estado, cola_preguntas, preguntas, "repaso", tema))
+            return jsonify(id=lanzar_repaso(estado, cola_preguntas, preguntas, "repaso", tema, usuario=uid()))
         except (ColaLlena, EquipoCaliente, ProcesoIADetenido, TelemetriaBloqueada) as error:
             return rechazo(error, estado)
 
@@ -192,9 +223,24 @@ def crear_app(estado, cola_preguntas, biblioteca, pulsador=None, simulado=False,
                 estado.esperar_cambio(desde, esperar)
             finally:
                 esperas.release()
-        datos = estado.foto(desde=desde)
+        datos = estado.foto(desde=desde, usuario=uid(), control_test=request.args.get("control_test"))
         datos["simulado"] = simulado
+        datos["usuario"] = g.usuario["nombre"]
         return jsonify(datos)
+
+    @app.post("/api/tests/pulsador")
+    def control_test():
+        datos = request.get_json(silent=True)
+        if not isinstance(datos, dict):
+            return jsonify(error="Falta la ventana del test."), 400
+        vista, accion = datos.get("vista"), datos.get("accion")
+        if not isinstance(vista, str) or not re.fullmatch(r"[a-f0-9]{32}", vista) or accion not in (
+            "activar", "renovar", "salir"
+        ):
+            return jsonify(error="Control del pulsador no válido."), 400
+        if not estado.configurar_control_test(uid(), vista, accion):
+            return jsonify(error="El pulsador ya no está asociado a este test."), 409
+        return jsonify(ok=True)
 
     @app.get("/api/historial")
     def historial():
@@ -203,7 +249,7 @@ def crear_app(estado, cola_preguntas, biblioteca, pulsador=None, simulado=False,
             return jsonify(activo=False, motivo="Registro no configurado.")
         ruta, info = registro
         try:
-            datos = registro_db.resumen(ruta, info.get("sesion"))
+            datos = registro_db.resumen(ruta, info.get("sesion"), usuario=uid())
         except Exception as error:   # base de datos bloqueada o dañada: la web sigue
             return jsonify(activo=False, motivo=f"No se puede leer la base de datos: {error}")
         return jsonify(activo=info.get("activo", False), motivo=info.get("motivo"),
@@ -214,9 +260,25 @@ def crear_app(estado, cola_preguntas, biblioteca, pulsador=None, simulado=False,
         return jsonify(metricas.leer(pid_ia))
 
     if simulado and pulsador is not None:
+        simulaciones = {1: threading.Lock(), 2: threading.Lock()}
+
         @app.post("/api/simular-pulsador")
-        def pulsar():
-            simular_pulsacion(pulsador)
+        @app.post("/api/simular-pulsador/<int:modulo>")
+        def pulsar(modulo=1):
+            dispositivo = {1: pulsador, 2: pulsador_extra}.get(modulo)
+            if dispositivo is None:
+                return jsonify(error="Ese módulo no está configurado."), 404
+            cerrojo = simulaciones[modulo]
+            if not cerrojo.acquire(blocking=False):
+                return jsonify(error="Ya se está simulando una pulsación de ese módulo."), 409
+            try:
+                estado.poner_usuario_simulacion(modulo, uid())
+                datos = request.get_json(silent=True)
+                mantener = isinstance(datos, dict) and datos.get("mantener") is True
+                simular_pulsacion(dispositivo, mantener)
+            finally:
+                estado.poner_usuario_simulacion(modulo, None)
+                cerrojo.release()
             return jsonify(ok=True)
 
     return app

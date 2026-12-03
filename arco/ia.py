@@ -32,21 +32,18 @@ import queue
 import re
 import signal
 import threading
-from collections import deque
+from collections import OrderedDict, deque
 from time import monotonic
 
 from .biblioteca import Biblioteca, es_saludo, normalizar
-from .fiabilidad import cifras_sin_fuente
-from .motor import Cancelada, crear_motor
+from .fiabilidad import calculo_comprobado, cifras_sin_fuente, regla_comprobada
+from .motor import Cancelada, SIN_APUNTES, crear_motor
 from .termica import BLOQUEOS, ProteccionTermica, leer_alertas_firmware
 
 VIGILANCIA = 2.0  # mientras espera preguntas, cada cuánto mira temperatura y cierre (s)
 GENERACION_CANCELADA = "Generación cancelada. Se conserva el texto que llegó."
 CANCELADA_EN_COLA = "Generación cancelada antes de procesar la consulta."
 PERIODO_VIGILANTE = 1.0  # mientras se espera a Ollama, cada cuánto mira temperatura y cierre (s)
-SIN_APUNTES = ("Esto no aparece en nuestros apuntes de la asignatura, así que no voy a "
-               "inventar una respuesta. Prueba con algo de rendimiento, memoria caché, "
-               "memoria virtual o paralelismo, o reformula la pregunta.")
 
 
 class Vigilante(threading.Thread):
@@ -89,6 +86,9 @@ class Vigilante(threading.Thread):
         self.join()
 
 
+MAX_CONTEXTOS = 32
+
+
 def proceso_ia(cola_preguntas, cola_respuestas, carpeta_apuntes, parar, motor=None, termica=None,
                sensor_obligatorio=False, vigilar_firmware=False, cancelacion=None, comprobacion=None):
     # Ctrl+C llega a todo el grupo de procesos; el cierre lo organiza el proceso 1.
@@ -98,8 +98,16 @@ def proceso_ia(cola_preguntas, cola_respuestas, carpeta_apuntes, parar, motor=No
     termica = termica or ProteccionTermica(leer_firmware=leer_alertas_firmware if vigilar_firmware else None)
     duracion = max(1, min(float(os.environ.get("ARCO_IA_MAX_DURACION", 180)), 300))
     ultimo = {"termica": None}
-    conversacion = deque(maxlen=2)
-    ultimas_fuentes = []
+    # Contexto del chat POR USUARIO: los dos últimos turnos y los apuntes usados. Nunca se mezclan
+    # usuarios en el prompt. Como mucho MAX_CONTEXTOS en memoria (se olvida el menos reciente).
+    contextos = OrderedDict()
+
+    def contexto_de(usuario):
+        ctx = contextos.pop(usuario, None) or {"conversacion": deque(maxlen=2), "fuentes": []}
+        contextos[usuario] = ctx
+        while len(contextos) > MAX_CONTEXTOS:
+            contextos.popitem(last=False)
+        return ctx
 
     def avisar_motor():
         info = {"modo": motor.modo, **motor.comprobar()}
@@ -130,8 +138,12 @@ def proceso_ia(cola_preguntas, cola_respuestas, carpeta_apuntes, parar, motor=No
         if tarea == "comprobar":         # la web pide volver a mirar si Ollama responde
             motor_ok = avisar_motor()
             continue
-        pid, texto, detalle, tema, *origen = tarea
-        web = origen == ["web"]
+        pid, texto, detalle, tema, *resto = tarea
+        origen = resto[0] if resto else None
+        usuario = resto[1] if len(resto) > 1 else None
+        web = origen == "web"
+        ctx = contexto_de(usuario)
+        conversacion = ctx["conversacion"]
 
         def cancelada_por_usuario():
             return cancelacion is not None and cancelacion.solicitada(pid)
@@ -159,21 +171,29 @@ def proceso_ia(cola_preguntas, cola_respuestas, carpeta_apuntes, parar, motor=No
                 " ".join(re.findall(r"[a-z0-9]+", normalizar(texto))),
             )
             if seguimiento:
-                fragmentos = ultimas_fuentes
+                fragmentos = ctx["fuentes"]
                 pregunta_anterior, respuesta_anterior = conversacion[-1]
                 if not fragmentos and es_saludo(pregunta_anterior) and "amdahl" in respuesta_anterior.lower():
                     pregunta_modelo = "¿Qué dice la ley de Amdahl? Explícala en una frase sin fórmulas ni ejemplos."
                     fragmentos = biblioteca.buscar(pregunta_modelo)
-        generar_sin_apuntes = saludo or (web and motor.modo in {"ollama", "ollama_pruebas"})
-        modo = motor.modo if fragmentos or generar_sin_apuntes else "sin_apuntes"
+        comprobada = (calculo_comprobado(pregunta_modelo, fragmentos)
+                      or regla_comprobada(pregunta_modelo, fragmentos)) if motor.modo == "ollama" else None
+        modo = "verificado" if comprobada else motor.modo if fragmentos or saludo else "sin_apuntes"
         cola_respuestas.put(("empieza", pid, {"modo": modo, "fuentes": [f.para_web() for f in fragmentos]}))
-        if not fragmentos and not generar_sin_apuntes:
+        if modo == "sin_apuntes":
             cola_respuestas.put(("trozo", pid, SIN_APUNTES))
             cola_respuestas.put(("fin", pid, None))
             continue
 
         if cancelada_por_usuario():
             cola_respuestas.put(("error", pid, CANCELADA_EN_COLA))
+            continue
+        if comprobada:
+            cola_respuestas.put(("trozo", pid, comprobada))
+            cola_respuestas.put(("fin", pid, None))
+            if web:
+                conversacion.append((texto[:350], comprobada[:450]))
+                ctx["fuentes"] = fragmentos
             continue
         historial = [
             mensaje
@@ -206,7 +226,7 @@ def proceso_ia(cola_preguntas, cola_respuestas, carpeta_apuntes, parar, motor=No
             cola_respuestas.put(("fin", pid, medidas))
             if web:
                 conversacion.append((texto[:350], texto_generado[:450]))
-                ultimas_fuentes = fragmentos
+                ctx["fuentes"] = fragmentos
             if not motor_ok:             # Ollama ha vuelto: avisamos a la web
                 motor_ok = avisar_motor()
         except Exception as error:
