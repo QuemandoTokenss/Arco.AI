@@ -329,7 +329,7 @@ function amdahl(caja) {
     const valores = n
       ? `una fracción paralelizable de ${f.value} y ${sv} núcleos`
       : `una fracción mejorada de ${f.value} que se acelera ${sv} veces`;
-    preguntaAmdahl = `Según la ley de Amdahl, con ${valores}, el laboratorio calcula una aceleración total de ${ayuda.coma(speedup, 2)}×. ¿Cómo se obtiene y por qué hay un límite?`;
+    preguntaAmdahl = `Con la ley de Amdahl, ${valores} da ${ayuda.coma(speedup, 2)}× de aceleración total. En una frase, ¿por qué la parte sin mejorar limita la aceleración?`;
     $("#amF", caja).textContent = ayuda.coma(fv, 2);
     $("#amS", caja).textContent = String(sv);
     $("#amSnombre", caja).textContent = n ? "Núcleos N" : "Aceleración s";

@@ -93,6 +93,9 @@ SINONIMOS = {
     "procesador": "cpu", "procesadores": "cpu",   # no confundir «procesador» con «proceso»
 }
 SECCIONES_ESPECIALES = {"preguntas de repaso"}
+FORMATO_FRASES = re.compile(
+    r"\b(?:(?:responde|contesta|explicalo) )?en (?:una(?: sola)?|dos|tres|cuatro|cinco|[1-9][0-9]*) frases?\b"
+)
 
 
 def normalizar(texto):
@@ -120,10 +123,14 @@ def raiz(palabra):
     return palabra[:6]
 
 
-def raices(texto):
+def raices(texto, *, omitir_formato=False):
     """Palabras útiles de un texto, ya normalizadas (raíz de 6 letras como mucho)."""
+    texto = normalizar(texto)
+    if omitir_formato:
+        # Las instrucciones de longitud llegan al tutor, pero no identifican un apartado.
+        texto = FORMATO_FRASES.sub(" ", texto)
     resultado = []
-    for p in re.findall(r"[a-z0-9]+", normalizar(texto)):
+    for p in re.findall(r"[a-z0-9]+", texto):
         if p in PALABRAS_VACIAS or (len(p) < 3 and not p.isdigit()):
             continue
         resultado.append(raiz(p))
@@ -238,7 +245,7 @@ class Biblioteca:
 
         Devuelve (pesos de la pregunta, lista de dicts ordenada de mejor a peor).
         """
-        buscadas = set(raices(pregunta))
+        buscadas = set(raices(pregunta, omitir_formato=True))
         pesos = {r: self._peso(r) for r in buscadas}
         total = sum(p for p, _ in pesos.values())
         if not buscadas or not total:

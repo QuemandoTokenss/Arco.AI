@@ -55,8 +55,13 @@ def construir_mensajes(pregunta, fragmentos, detalle=False):
             {"role": "user", "content": pregunta},
         ]
     apuntes = "\n\n".join(f"### {f.titulo} ({f.tema_titulo})\n{f.texto}" for f in fragmentos)
+    instrucciones = INSTRUCCIONES
+    if any(f.tema == "memoria_cache" and f.titulo == "Bloques, aciertos y fallos" for f in fragmentos):
+        instrucciones += (
+            "Si comparas hit y miss, di expresamente qué ocurre si V = 0 y qué ocurre si la etiqueta no coincide. "
+        )
     return [
-        {"role": "system", "content": INSTRUCCIONES + (LARGA if detalle else CORTA)},
+        {"role": "system", "content": instrucciones + (LARGA if detalle else CORTA)},
         {"role": "user", "content": f"APUNTES:\n{apuntes}\n\nPREGUNTA: {pregunta}"},
     ]
 

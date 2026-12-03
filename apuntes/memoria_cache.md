@@ -17,7 +17,7 @@ Fuente: ALUD · Memoria Caché - Generalidades (Bloque 1), diapositivas 4-5
 
 ## Bloques, aciertos y fallos
 claves: qué es un hit, qué es un miss, acierto, fallo de caché, tasa de aciertos, bloque
-La caché trae bloques completos, no bytes sueltos. En un **hit** (acierto) la línea es válida y su etiqueta coincide: no se consulta la DRAM. En un **miss** (fallo) se trae el bloque entero del nivel inferior y después se devuelve el dato.
+En una lectura, el **hit** (acierto) exige dos condiciones: línea válida (V = 1) **y** etiqueta coincidente. Si la línea es inválida (V = 0) **o** su etiqueta no coincide, esa línea no da un acierto. Si ninguna línea candidata da un acierto, hay **miss** (fallo) en esa caché: se trae el bloque completo del siguiente nivel y se devuelve el dato. Una línea inválida (V = 0) falla aunque su etiqueta coincida.
 
 **Ejemplo (apuntes):** bloques de 64 B y datos `double` de 8 B: caben 8 por bloque. Recorrido secuencial de A[0..7]: 1 fallo y 7 aciertos (87,5 %). Si se salta de 64 en 64 bytes: 8 fallos y 0 aciertos.
 
