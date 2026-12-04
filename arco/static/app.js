@@ -210,6 +210,7 @@ function etiqueta(m, nodo) {
       if (m.modo === "simulado") return "Simulada: texto literal de los apuntes, sin modelo";
       if (m.modo === "ollama_pruebas") return "Demostración simulada: streaming de apuntes";
       if (m.modo === "sin_apuntes") return "Fuera de la asignatura";
+      if (m.modo === "verificado") return "Comprobada con los apuntes";
       return nodo.pregunta && nodo.pregunta.detalle ? "Explicación ampliada" : "";
   }
 }

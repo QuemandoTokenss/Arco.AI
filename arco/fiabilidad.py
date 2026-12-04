@@ -67,6 +67,23 @@ def calculo_comprobado(pregunta, fragmentos):
     return None
 
 
+def regla_tlb_comprobada(pregunta, fragmentos):
+    """Aclara el ejemplo de dos accesos cuando el usuario pregunta por ese recuento."""
+    if not any(f.tema == "memoria_virtual" and f.titulo == "TLB" for f in fragmentos):
+        return None
+    texto = normalizar(pregunta)
+    if not ("tlb" in texto and "dram" in texto
+            and re.search(r"\b(?:dos|2)\s+(?:lecturas?|accesos?)\b", texto)):
+        return None
+    return (
+        "**Regla comprobada: no hay un número fijo de lecturas que evite un acierto en la TLB.**\n\n"
+        "Un acierto reutiliza la traducción y evita consultar la tabla de páginas. "
+        "Todavía queda acceder al dato. En el ejemplo de los apuntes, con una tabla de un nivel "
+        "y sin cachés, un fallo requiere dos accesos a DRAM, uno para la traducción y otro para el dato. "
+        "En esas mismas condiciones, un acierto requiere solo el acceso al dato, así que ahorra uno."
+    )
+
+
 def _clave(numero):
     n = numero.replace(",", ".")
     if "." in n:

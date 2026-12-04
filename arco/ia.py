@@ -36,7 +36,7 @@ from collections import deque
 from time import monotonic
 
 from .biblioteca import Biblioteca, es_saludo, normalizar
-from .fiabilidad import calculo_comprobado, cifras_sin_fuente
+from .fiabilidad import calculo_comprobado, cifras_sin_fuente, regla_tlb_comprobada
 from .motor import Cancelada, SIN_APUNTES, crear_motor
 from .termica import BLOQUEOS, ProteccionTermica, leer_alertas_firmware
 
@@ -161,7 +161,8 @@ def proceso_ia(cola_preguntas, cola_respuestas, carpeta_apuntes, parar, motor=No
                 if not fragmentos and es_saludo(pregunta_anterior) and "amdahl" in respuesta_anterior.lower():
                     pregunta_modelo = "¿Qué dice la ley de Amdahl? Explícala en una frase sin fórmulas ni ejemplos."
                     fragmentos = biblioteca.buscar(pregunta_modelo)
-        modo = motor.modo if fragmentos or saludo else "sin_apuntes"
+        regla = regla_tlb_comprobada(pregunta_modelo, fragmentos) if motor.modo == "ollama" else None
+        modo = "verificado" if regla else motor.modo if fragmentos or saludo else "sin_apuntes"
         cola_respuestas.put(("empieza", pid, {"modo": modo, "fuentes": [f.para_web() for f in fragmentos]}))
         if modo == "sin_apuntes":
             cola_respuestas.put(("trozo", pid, SIN_APUNTES))
@@ -170,6 +171,13 @@ def proceso_ia(cola_preguntas, cola_respuestas, carpeta_apuntes, parar, motor=No
 
         if cancelada_por_usuario():
             cola_respuestas.put(("error", pid, CANCELADA_EN_COLA))
+            continue
+        if regla:
+            cola_respuestas.put(("trozo", pid, regla))
+            cola_respuestas.put(("fin", pid, None))
+            if web:
+                conversacion.append((texto[:350], regla[:450]))
+                ultimas_fuentes = fragmentos
             continue
         historial = [
             mensaje
