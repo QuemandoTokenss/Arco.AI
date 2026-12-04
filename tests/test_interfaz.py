@@ -139,8 +139,7 @@ def test_primera_visita_portada(pagina):
     assert titulos == ["Rendimiento", "Memoria caché", "Memoria virtual", "Paralelismo"]
     assert caja(pg, "#chip")["width"] >= 180           # el procesador es el protagonista
     assert pg.locator("#zocalo #chip").count() == 1
-    pg.wait_for_function("document.querySelectorAll('#comprobaciones span').length === 4")
-    assert "38 apartados con referencia a ALUD" in pg.inner_text("#comprobaciones")
+    assert pg.locator("#comprobaciones").count() == 0                  # la portada ya no lleva la línea de comprobaciones
     assert estado(pg) == "listo"
     assert pg.locator(".consola").is_hidden()
 
@@ -204,8 +203,10 @@ def test_repaso_por_tema_con_velo(pagina):
 def test_pulsador_simulado(pagina):
     pg = pagina
     n = pg.locator(".msg.ia").count()
+    pg.click("#abrirCentro")
     pg.click("#pulsador")
     pg.wait_for_function("document.getElementById('pulsadorTexto').textContent.startsWith('Pulsado')")
+    pg.keyboard.press("Escape")
     esperar_respuesta(pg, n + 1)
     assert "Pulsador de la placa" in pg.locator(".msg.alumno.repaso").last.inner_text()
 
@@ -254,7 +255,10 @@ def test_fallo_de_ollama_y_reconexion(navegador):
     try:
         pg = abrir(navegador, url)
         esperar_estado(pg, "error")
-        assert pg.locator("#comprobar").is_visible()
+        pg.click("#abrirCentro")                                 # modo estudio: «Volver a comprobar» está en el centro
+        assert pg.locator("#cComprobar").is_visible()
+        pg.keyboard.press("Escape")
+        pg.wait_for_function("!document.getElementById('dialogoCentro').open")
         pg.fill("#pregunta", "¿Qué es el CPI?")
         pg.keyboard.press("Enter")
         pg.wait_for_selector(".msg.ia.error")
@@ -263,8 +267,10 @@ def test_fallo_de_ollama_y_reconexion(navegador):
         # Ollama vuelve: «Volver a comprobar» y «Reintentar»
         falso = servir_ollama(_OllamaFalso, 11972)
         try:
-            pg.click("#comprobar")
+            pg.click("#abrirCentro")
+            pg.click("#cComprobar")
             esperar_estado(pg, "listo")
+            pg.keyboard.press("Escape")
             pg.locator(".msg.ia.error .reintentar").click()
             pg.wait_for_selector(".msg.ia.ok")
             assert "bloques" in pg.locator(".msg.ia.ok").last.inner_text()
@@ -378,18 +384,22 @@ def test_bloques_del_diagrama_dicen_que_codigo_son(pagina):
     pg = pagina
     etiquetas = pg.evaluate("[...document.querySelectorAll('#chip .bloque')].map(b => b.getAttribute('aria-label'))")
     assert len(etiquetas) == 13 and all(etiquetas)
+    pg.click("#abrirCentro")
     pg.focus("#bRegistro")
     assert "arco/registro.py" in pg.inner_text("#dadoInfo")
     pg.focus("#bVigilante")
     assert "Vigilante" in pg.inner_text("#dadoInfo")
-    assert "metáfora" in pg.inner_text(".dado-leyenda")
+    assert pg.locator(".dado-leyenda").count() == 0                    # sin leyenda: la metáfora la explica cada bloque
+    pg.focus("#bCache")
+    assert "Metáfora" in pg.inner_text("#dadoInfo")
 
 
 def test_ampliar_el_diagrama(pagina):
     pg = pagina
     pg.evaluate("document.documentElement.dataset.modo === 'conversacion' || document.querySelector('.modulo .ejemplo').click()")
     pg.wait_for_function("document.documentElement.dataset.modo === 'conversacion'")
-    pg.click("#ampliarDado")
+    pg.evaluate("document.querySelector('#interruptorPanel').click()")   # modo monitorización
+    pg.click("#ranuraDado")
     assert pg.locator("#ranuraAmpliada #chip").count() == 1
     assert caja(pg, "#chip")["width"] > 400
     pg.keyboard.press("Escape")
@@ -576,3 +586,128 @@ def test_cancelar_antes_del_primer_token(navegador):
         parar(proc)
         falso.shutdown()
         falso.server_close()
+
+
+# ---------------------------------------------------------------- centro de control y modo estudio
+def peticiones_metricas(pg):
+    lista = []
+    pg.on("request", lambda r: lista.append(time.time()) if "/api/metricas" in r.url else None)
+    return lista
+
+
+def a_conversacion(pg):
+    pg.evaluate("document.documentElement.dataset.modo === 'conversacion' || document.querySelector('.modulo .ejemplo').click()")
+    pg.wait_for_function("document.documentElement.dataset.modo === 'conversacion'")
+
+
+def test_modo_estudio_por_defecto(pagina):
+    pg = pagina
+    a_conversacion(pg)
+    assert pg.evaluate("document.documentElement.classList.contains('panel-lateral')") is False
+    assert pg.locator(".instrumentos").is_hidden()
+    assert caja(pg, ".mensajes")["width"] > 900                     # el chat aprovecha el hueco del panel
+    assert pg.locator("#ampliarDado").count() == 0
+    assert pg.get_attribute("#interruptorPanel", "aria-checked") == "false"
+
+
+def test_centro_de_control_abre_y_cierra(pagina):
+    pg = pagina
+    a_conversacion(pg)
+    mensajes = pg.locator(".msg").count()
+    for cerrar in ("escape", "x", "fuera"):
+        pg.click("#abrirCentro")
+        assert pg.evaluate("document.getElementById('dialogoCentro').open")
+        pg.wait_for_function("/^\\d+$/.test(document.getElementById('cCpu').textContent)")   # datos reales de /api/metricas
+        assert pg.locator("#ranuraCentro #chip").count() == 1
+        c = caja(pg, "#dialogoCentro")
+        assert c["width"] < 1280 and c["height"] < 800                 # no ocupa toda la pantalla
+        if cerrar == "escape":
+            pg.keyboard.press("Escape")
+        elif cerrar == "x":
+            pg.click("#cerrarCentro")
+        else:
+            pg.mouse.click(5, 795)
+        pg.wait_for_function("!document.getElementById('dialogoCentro').open")
+        assert pg.locator("#ranuraDado #chip").count() == 1           # el chip vuelve a su sitio
+    assert pg.locator(".msg").count() == mensajes                       # la conversación sigue intacta
+
+
+def test_interruptor_del_panel_y_preferencia(pagina):
+    pg = pagina
+    a_conversacion(pg)
+    n = pg.locator(".msg").count()
+    pg.click("#abrirCentro")
+    pg.click("#interruptorPanel")
+    assert pg.get_attribute("#interruptorPanel", "aria-checked") == "true"
+    pg.keyboard.press("Escape")
+    pg.wait_for_function("!document.getElementById('dialogoCentro').open")
+    assert pg.locator(".instrumentos").is_visible()
+    assert pg.locator("#ranuraDado #chip").is_visible()
+    assert pg.locator(".ranura-dado .dado-pie").is_hidden()            # sin explicación ni leyenda en el panel compacto
+    assert pg.locator(".msg").count() == n
+    pg.reload()
+    pg.wait_for_selector(".modulo", state="attached")
+    assert pg.evaluate("document.documentElement.classList.contains('panel-lateral')")   # se recuerda
+    pg.click("#abrirCentro")
+    pg.click("#interruptorPanel")
+    pg.keyboard.press("Escape")
+    pg.reload()
+    pg.wait_for_selector(".modulo", state="attached")
+    assert not pg.evaluate("document.documentElement.classList.contains('panel-lateral')")
+
+
+def test_placa_del_panel_abre_el_diagrama(pagina):
+    pg = pagina
+    a_conversacion(pg)
+    pg.evaluate("document.querySelector('#interruptorPanel').click()")
+    assert pg.evaluate("document.getElementById('dado').inert")        # sin selección de bloques en el panel
+    assert pg.get_attribute("#ranuraDado", "title") == "Explorar Raspberry Pi"
+    pg.focus("#ranuraDado")
+    pg.keyboard.press("Enter")
+    assert pg.locator("#ranuraAmpliada #chip").count() == 1
+    assert not pg.evaluate("document.getElementById('dado').inert")   # en el ampliado sí se exploran los bloques
+    pg.focus("#bVigilante")
+    assert "Vigilante" in pg.inner_text("#dadoInfo")
+    pg.keyboard.press("Escape")
+    pg.wait_for_function("document.querySelector('#ranuraDado #chip') !== null")
+
+
+def test_telemetria_solo_cuando_se_ve(pagina):
+    pg = pagina
+    a_conversacion(pg)
+    lista = peticiones_metricas(pg)
+    pg.wait_for_timeout(4500)
+    assert lista == []                                                   # modo estudio: ninguna petición
+    pg.click("#abrirCentro")
+    pg.wait_for_function("document.getElementById('dialogoCentro').open")
+    pg.wait_for_timeout(600)
+    assert len(lista) == 1                                               # al abrir, al momento
+    pg.evaluate("document.querySelector('#interruptorPanel').click()")  # panel y centro a la vez
+    pg.wait_for_timeout(6200)
+    assert 3 <= len(lista) <= 5                                          # un solo reloj de 2 s, sin duplicados
+    pg.keyboard.press("Escape")
+    pg.evaluate("document.querySelector('#interruptorPanel').click() || true")
+    pg.wait_for_function("!document.getElementById('dialogoCentro').open")
+
+
+def test_placa_de_la_portada_abre_el_diagrama(pagina):
+    pg = pagina
+    if pg.evaluate("document.documentElement.dataset.modo") != "portada":
+        pg.click(".marca")                                               # el logo lleva a la portada
+    pg.wait_for_function("document.querySelector('#zocalo #chip') !== null")
+    assert pg.evaluate("document.getElementById('dado').inert")          # sin selección de bloques en la portada
+    assert pg.locator("#zocalo .dado-pie").is_hidden()                   # ni descripción debajo
+    pg.click("#zocalo")
+    assert pg.locator("#ranuraAmpliada #chip").count() == 1
+    pg.focus("#bOllama")
+    assert "Ollama" in pg.inner_text("#dadoInfo")                        # la explicación está en el ampliado
+    pg.keyboard.press("Escape")
+    pg.wait_for_function("document.querySelector('#zocalo #chip') !== null")
+    assert pg.evaluate("document.getElementById('dado').inert")
+    assert pg.locator(".modulo").count() == 4
+
+
+def test_boton_raspberry_a_la_derecha(pagina):
+    pg = pagina
+    assert pg.evaluate("document.querySelector('.barra').lastElementChild.id") == "abrirCentro"
+    assert caja(pg, "#abrirCentro")["x"] > caja(pg, ".estado-barra")["x"]

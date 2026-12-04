@@ -52,6 +52,7 @@ function enLinea(t, vistos = new Set()) {
   return resaltar(escapar(t)
     .replace(/`([^`]+)`/g, "<code>$1</code>")
     .replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>")
+    .replace(/(^|[\s(«"“])\*(?![\s*])([^*\n]+?)\*(?=[\s.,;:)»"”!?]|$)/g, "$1<em>$2</em>")
     .replace(/(^|[\s(])_([^_]+)_(?=[\s.,;:)]|$)/g, "$1<em>$2</em>"), vistos);
 }
 function bloqueMarkdown(b) {  // un párrafo o una lista (un título ### se ve como título)
@@ -417,12 +418,16 @@ function ponerModo(modo, animar) {
   if (raiz.dataset.modo === modo) return;
   raiz.dataset.modo = modo;
   $("consola").setAttribute("aria-hidden", modo !== "conversacion");
-  if (!$("dialogoDado").open) moverDado(ranuraDelModo(), animar);
+  if (!$("dialogoDado").open && !$("dialogoCentro").open) moverDado(ranuraDelModo(), animar);
+  vigilarMonitor();
 }
 const ranuraDelModo = () => (raiz.dataset.modo === "conversacion" ? $("ranuraDado") : $("zocalo"));
 
 // FLIP: se mide dónde estaba, se mueve en el DOM y se anima solo con transform (sin relayout en cada fotograma)
 function moverDado(destino, animar) {
+  const compacto = destino === $("ranuraDado") || destino === $("zocalo");
+  dado.inert = compacto;                    // en la portada y en el panel no se eligen bloques: se abre el ampliado
+  if (compacto && bloqueElegido) { bloqueElegido.classList.remove("elegido"); bloqueElegido = null; infoPorDefecto(); }
   if (dado.parentElement === destino) return;
   const antes = dado.getBoundingClientRect();
   destino.append(dado);
@@ -521,6 +526,9 @@ function pintarEstado() {
   const medidas = [...mensajes.values()].map((p) => p.ia).filter((m) => m && m.medidas && m.medidas.tokens_por_segundo);
   const ultima = medidas[medidas.length - 1];
   poner("ultimaMedida", ultima ? `Última respuesta: ${coma(ultima.medidas.tokens_por_segundo)} tokens/s · ${ultima.medidas.tokens} tokens` : "");
+  poner("cMotor", $("motor").textContent);
+  poner("cMedida", $("ultimaMedida").textContent);
+  $("cComprobar").hidden = $("comprobar").hidden;
 
   // LED: lo que hay realmente en el GPIO (lo escribe el hilo de respuestas)
   $("led").classList.toggle("encendido", foto.led);
@@ -546,9 +554,11 @@ function pintarEstado() {
   const cola = `Cola: ${foto.pendientes} de ${foto.max_pendientes}`;
   poner("cola", cola);
   $("cola").classList.toggle("llena", foto.pendientes >= foto.max_pendientes);
+  poner("cCola", cola);
+  // sin monitorización a la vista no se pide /api/metricas: la temperatura llega con /api/estado
+  if (!relojMetricas && foto.termica.temperatura != null) temperaturaActual = foto.termica.temperatura;
   pintarTermica();
   pintarDado();
-  comprobaciones();   // por evento: solo cambia cuando cambia el motor
 }
 
 function textoPulsador() {
@@ -615,7 +625,7 @@ async function metricas() {
   let m;
   try { m = await api("/api/metricas"); } catch { return; }
   finally { metricasEnVuelo = false; }
-  if (document.hidden) return;
+  if (document.hidden || !relojMetricas) return;
   const cpu = $("cpu");
   if (cpu.children.length !== m.cpu_nucleos.length) {
     cpu.innerHTML = m.cpu_nucleos.map(() => "<div><i></i><span></span></div>").join("");
@@ -691,6 +701,7 @@ function pintarTermica() {
       : "En este equipo no hay protección térmica.");
     $("tempEscala").setAttribute("aria-label", "No hay sensor de temperatura");
     raiz.dataset.calor = "0";
+    pintarCabecera(bloqueoTermico() ? "critico" : "sin", null);
     return;
   }
   poner("temp", coma(t));
@@ -703,9 +714,114 @@ function pintarTermica() {
     : `Pausa a ${coma(umbrales.pausa, 0)} °C · corte a ${coma(umbrales.corte, 0)} °C.`));
   $("tempEscala").setAttribute("aria-label", `Temperatura: ${coma(t)} grados`);
   raiz.dataset.calor = bloqueo || enfriando || t >= umbrales.pausa ? "1" : "0";
+  pintarCabecera(bloqueo ? "critico" : enfriando || t >= 72 ? "atencion" : "ok", t);
 }
 
-// ---------------------------------------------------------------- portada: comprobaciones reales y encendido
+// ---------------------------------------------------------------- botón «Estado de mi Raspberry» y centro de control
+function pintarCabecera(nivel, t) {
+  const luz = $("rpiLuz");
+  if (luz.className !== `rpi-luz ${nivel}`) luz.className = `rpi-luz ${nivel}`;
+  poner("rpiTemp", t === null ? "" : `${Math.round(t)} °C`);
+  const palabra = { ok: "normal", atencion: "atención", critico: "inferencia bloqueada", sin: "sin sensor" }[nivel];
+  $("abrirCentro").setAttribute("aria-label", `Estado de mi Raspberry: ${t === null ? "" : `${coma(t)} °C, `}${palabra}`);
+  pintarCentro();
+}
+
+function anillo(id, fraccion) {
+  const v = `${(Math.max(0, Math.min(fraccion, 1)) * 100).toFixed(1)} 100`;
+  const e = $(id);
+  if (e.style.strokeDasharray !== v) e.style.strokeDasharray = v;
+}
+
+function pintarCentro() {            // solo trabaja con la ventana abierta
+  if (!$("dialogoCentro").open) return;
+  const t = temperaturaActual;
+  poner("cTemp", t === null ? "–" : coma(t));
+  anillo("aTemp", t === null ? 0 : (t - 30) / 60);
+  const nivel = $("rpiLuz").classList;
+  $("mTemp").classList.toggle("atencion", nivel.contains("atencion"));
+  $("mTemp").classList.toggle("critico", nivel.contains("critico"));
+  poner("cTempNota", `${$("tempPalabra").textContent} ${$("tempNota").textContent}`);
+  const m = ultimasMetricas;
+  if (!m) return;
+  poner("cCpu", Math.round(m.cpu));
+  anillo("aCpu", m.cpu / 100);
+  poner("cCpuNota", `${m.cpu_nucleos.length} núcleos`);
+  const caja = $("cNucleos");
+  if (caja.children.length !== m.cpu_nucleos.length) caja.innerHTML = m.cpu_nucleos.map(() => "<div><i></i></div>").join("");
+  m.cpu_nucleos.forEach((v, i) => { caja.children[i].firstChild.style.transform = `scaleX(${Math.min(v, 100) / 100})`; });
+  caja.setAttribute("aria-label", `Carga por núcleo: ${m.cpu_nucleos.map(Math.round).join(", ")} %`);
+  poner("cRam", coma(m.memoria_usada_mb / 1024));
+  poner("cRamNota", `de ${coma(m.memoria_total_mb / 1024)} GB · ${coma(m.memoria_disponible_mb / 1024)} GB libres`);
+  anillo("aRam", m.memoria / 100);
+  $("mRam").classList.toggle("atencion", m.memoria >= 85);
+  const puntos = historia.map((v, i) => `${(120 - (historia.length - 1 - i) * 120 / 59).toFixed(1)},${(38 - v * 0.36).toFixed(1)}`);
+  $("cHistoria").setAttribute("points", puntos.join(" "));
+  $("cHistoriaArea").setAttribute("points", puntos.length ? `${puntos[0].split(",")[0]},40 ${puntos.join(" ")} 120,40` : "");
+}
+
+const centro = $("dialogoCentro");
+function abrirCentro() {
+  if (centro.open) return;
+  const z = $("zocalo");
+  if (dado.parentElement === z) { z.style.minWidth = `${z.offsetWidth}px`; z.style.minHeight = `${z.offsetHeight}px`; }   // la portada no se recoloca detrás
+  moverDado($("ranuraCentro"), false);
+  centro.classList.remove("cerrando");
+  centro.showModal();
+  pintarCentro();
+  vigilarMonitor();                  // pide métricas al momento si no había nada vigilando
+}
+function cerrarCentro() {
+  if (!centro.open || centro.classList.contains("cerrando")) return;
+  if (movimientoReducido.matches || raiz.classList.contains("sin-movimiento")) { centro.close(); return; }
+  centro.classList.add("cerrando");
+  setTimeout(() => centro.close(), 170);
+}
+centro.addEventListener("cancel", (e) => { e.preventDefault(); cerrarCentro(); });   // Escape, con la transición de salida
+centro.addEventListener("close", () => {
+  centro.classList.remove("cerrando");
+  moverDado(ranuraDelModo(), false);
+  const z = $("zocalo");
+  z.style.minWidth = z.style.minHeight = "";
+  vigilarMonitor();
+});
+$("abrirCentro").addEventListener("click", abrirCentro);
+$("cerrarCentro").addEventListener("click", cerrarCentro);
+$("cComprobar").addEventListener("click", () => enviar(() => api("/api/comprobar", {})));
+
+// Panel lateral: modo estudio (oculto, por defecto) o modo monitorización
+function ponerPanel(visible, guardar = true) {
+  raiz.classList.toggle("panel-lateral", visible);
+  $("interruptorPanel").setAttribute("aria-checked", String(visible));
+  poner("interruptorNota", visible ? "Modo monitorización: la placa en tiempo real junto al chat" : "Modo estudio: el chat ocupa todo el ancho");
+  if (guardar) try { localStorage.setItem("arco-panel-lateral", visible ? "1" : "0"); } catch { /* sin almacenamiento */ }
+  vigilarMonitor();
+}
+$("interruptorPanel").addEventListener("click", () => ponerPanel(!raiz.classList.contains("panel-lateral")));
+
+// Una sola fuente de telemetría. Solo se pide mientras algo la enseña: panel lateral, centro de control,
+// diagrama ampliado o el chip de la portada. En modo estudio con el chat abierto no hay ninguna petición.
+let relojMetricas = null;
+let relojHistorial = null;
+function monitorVisible() {
+  return !document.hidden && (raiz.classList.contains("panel-lateral") || raiz.dataset.modo !== "conversacion"
+    || centro.open || $("dialogoDado").open);
+}
+function vigilarMonitor() {
+  const activo = monitorVisible();
+  if (activo && !relojMetricas) {
+    relojMetricas = setInterval(metricas, 2000);
+    relojHistorial = setInterval(leerHistorial, 30000);
+    metricas();
+    leerHistorial();
+  } else if (!activo && relojMetricas) {
+    clearInterval(relojMetricas);
+    clearInterval(relojHistorial);
+    relojMetricas = relojHistorial = null;
+  }
+}
+
+// ---------------------------------------------------------------- portada: sistema y encendido
 async function cargarSistema() {
   try { sistema = await api("/api/sistema"); } catch { return; }
   // la cabecera dice qué equipo se está midiendo: fuera de la placa no se finge que es la Raspberry
@@ -715,10 +831,10 @@ async function cargarSistema() {
   const entorno = sistema.sensor_simulado ? "Temperatura simulada"
     : placa ? "Datos reales del sistema" : "CPU y RAM del equipo";
   poner("placaNota", sistema.version ? `${entorno} · ARCO.AI ${sistema.version}` : entorno);
+  poner("centroSub", `${placa || "Este equipo (no es la Raspberry)"} · ${$("placaNota").textContent}`);
   poner("dPlaca", placa || "Este equipo, no es la Pi");
   $("avisoGpio").hidden = !sistema.aviso_gpio;
   if (sistema.aviso_gpio) poner("avisoGpio", sistema.aviso_gpio);
-  comprobaciones();
   poner("pinLed", `GPIO ${sistema.pin_led}`);
   poner("pinPulsador", `GPIO ${sistema.pin_pulsador}`);
   const p = $("pulsador");
@@ -729,20 +845,6 @@ async function cargarSistema() {
     $(id).style.setProperty("--en", (sistema.termica[clave] - 30) / 60);
     $(id).title = `${clave === "pausa" ? "Pausa" : "Corte"} a ${sistema.termica[clave]} °C`;
   }
-}
-
-function comprobaciones() {
-  if (!sistema || !foto) return;
-  const caja = $("comprobaciones");
-  const motor = foto.motor;
-  const items = [
-    [true, `${sistema.apartados_alud} apartados con referencia a ALUD`],
-    [motor.ok, motor.modo === "simulado" || motor.modo === "ollama_pruebas" ? "IA simulada" : motor.ok ? `IA: ${motor.detalle.split(" en ")[0]}` : "IA sin conexión"],
-    [true, `GPIO ${sistema.pin_led} y ${sistema.pin_pulsador}${sistema.simulado ? " simulados" : ""}`],
-    [sistema.sensor, sistema.sensor_simulado ? "Sensor térmico simulado" : sistema.sensor ? "Sensor térmico activo" : "Sin sensor térmico"],
-  ];
-  const html = items.map(([ok, t], i) => `<span class="${ok ? "ok" : "mal"}" style="animation-delay:${i * 90}ms">${escapar(t)}</span>`).join("");
-  if (caja.dataset.html !== html) { caja.dataset.html = html; caja.innerHTML = html; }
 }
 
 function encender() {  // solo la primera visita de la sesión: las pistas se iluminan una vez
@@ -804,7 +906,8 @@ $("pulsador").addEventListener("click", () => { if (sistema && sistema.simulado)
 // Pestaña oculta: se pausan animaciones y peticiones
 document.addEventListener("visibilitychange", () => {
   raiz.classList.toggle("pausado", document.hidden);
-  if (!document.hidden) { refrescar(); metricas(); }
+  vigilarMonitor();
+  if (!document.hidden) refrescar();
 });
 
 // ---------------------------------------------------------------- el procesador vivo
@@ -833,7 +936,8 @@ let dadoAntes = { version: null, ids: new Set(), largo: new Map(), ida: 0, vuelt
 let cacheResumen = { aciertos: 0, fallos: 0 };
 let registroInfo = null;
 
-const quieto = () => movimientoReducido.matches || document.hidden || raiz.dataset.calor === "1" || raiz.classList.contains("sin-movimiento");
+const quieto = () => movimientoReducido.matches || document.hidden || raiz.dataset.calor === "1" || raiz.classList.contains("sin-movimiento")
+  || !relojMetricas || $("ranuraDado").contains(dado) && !raiz.classList.contains("panel-lateral");
 
 // El alumno puede parar todas las animaciones (se recuerda en este navegador)
 function ponerMovimiento(parado) {
@@ -1064,12 +1168,30 @@ document.addEventListener("pointerdown", (e) => {   // tocar fuera del diagrama 
   if (bloqueElegido && !e.target.closest("#chip")) { bloqueElegido.classList.remove("elegido"); bloqueElegido = null; infoPorDefecto(); }
 });
 
-// Ampliar el diagrama (para proyectarlo en la defensa)
-$("ampliarDado").addEventListener("click", () => {
+// Pulsar la placa (portada o panel lateral) abre el diagrama ampliado, con la explicación de cada bloque
+const ranuraLateral = $("ranuraDado");
+const zocalo = $("zocalo");
+let origenDado = null;
+function abrirDadoAmpliado(e) {
+  const origen = e.currentTarget;
+  if (dado.parentElement !== origen) return;
+  origenDado = origen;
+  if (origen === zocalo) { zocalo.style.minWidth = `${zocalo.offsetWidth}px`; zocalo.style.minHeight = `${zocalo.offsetHeight}px`; }   // la portada no se recoloca detrás
   moverDado($("ranuraAmpliada"), false);
   $("dialogoDado").showModal();
+  vigilarMonitor();
+}
+for (const r of [ranuraLateral, zocalo]) {
+  r.addEventListener("click", abrirDadoAmpliado);
+  r.addEventListener("keydown", (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); abrirDadoAmpliado(e); } });
+}
+$("dialogoDado").addEventListener("close", () => {
+  moverDado(ranuraDelModo(), false);
+  zocalo.style.minWidth = zocalo.style.minHeight = "";
+  vigilarMonitor();
+  if (origenDado && origenDado.contains(dado) && origenDado.offsetParent) origenDado.focus();
+  origenDado = null;
 });
-$("dialogoDado").addEventListener("close", () => { moverDado(ranuraDelModo(), false); $("ampliarDado").focus(); });
 
 // ---------------------------------------------------------------- historial (SQLite, solo lectura)
 async function leerHistorial() {
@@ -1176,14 +1298,14 @@ $("abrirLab").addEventListener("click", async () => {
 document.querySelectorAll("dialog").forEach((d) => d.addEventListener("click", (e) => {
   if (e.target !== d) return;
   const r = d.getBoundingClientRect();
-  if (e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom) d.close();
+  if (e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom) { if (d === centro) cerrarCentro(); else d.close(); }
 }));
 
 // ---------------------------------------------------------------- arranque
 encender();
 Promise.all([cargarTemas(), cargarSistema()]).then(refrescar);
-metricas();
-setInterval(metricas, 2000);
-leerHistorial();
-// SQLite añade las muestras cada 30 s. Al abrir el historial se consulta inmediatamente.
-setInterval(leerHistorial, 30000);
+// Modo estudio por defecto; la preferencia se recuerda en este navegador.
+// SQLite añade las muestras cada 30 s; al abrir el historial se consulta inmediatamente.
+let panelGuardado = false;
+try { panelGuardado = localStorage.getItem("arco-panel-lateral") === "1"; } catch { /* sin almacenamiento */ }
+ponerPanel(panelGuardado, false);

@@ -29,9 +29,9 @@ def test_sin_recursos_externos():
 
 
 def test_peso_total_de_la_web():
-    """La web es ligera para la Raspberry: menos de 250 KB contando las fuentes."""
+    """La web es ligera para la Raspberry: menos de 280 KB contando las fuentes (250 KB antes del centro de control)."""
     total = sum(f.stat().st_size for f in ESTATICOS.rglob("*") if f.is_file())
-    assert total < 250 * 1024, total
+    assert total < 280 * 1024, total
 
 
 def test_temas_traen_sus_apartados():
