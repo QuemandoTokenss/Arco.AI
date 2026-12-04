@@ -1,0 +1,77 @@
+{
+ "etiqueta": "antes",
+ "release": "2026-11-25-qwen-portada",
+ "prompt": "¿Qué es la localidad espacial en la memoria caché?",
+ "reps": 3,
+ "reposo": {
+  "cpu_sistema_pct": 0.7,
+  "pss_web_mb": 26.9,
+  "pss_ia_mb": 23.9,
+  "mem_disponible_mb": 3073,
+  "swap_usada_mb": 349,
+  "temp_c": 50.5
+ },
+ "latencias": {
+  "/api/estado?desde=0": {
+   "media_ms": 1.48,
+   "p95_ms": 1.77
+  },
+  "/api/temas": {
+   "media_ms": 1.32,
+   "p95_ms": 1.39
+  },
+  "/api/historial": {
+   "media_ms": 2.05,
+   "p95_ms": 2.21
+  }
+ },
+ "generaciones": [
+  {
+   "estado": "ok",
+   "ttft_cliente_s": 31.31,
+   "total_cliente_s": 40.9,
+   "tokens": 63,
+   "tokens_s": 6.6,
+   "carga_modelo_s": 12.4,
+   "leer_pregunta_s": 18.87,
+   "cpu_sistema_media_pct": 22.0,
+   "temp_inicio_c": 51.0,
+   "temp_max_c": 60.4,
+   "mem_disponible_min_mb": 1395,
+   "swap_max_mb": 349,
+   "pss_web_pico_mb": 27.9
+  },
+  {
+   "estado": "ok",
+   "ttft_cliente_s": 38.98,
+   "total_cliente_s": 48.8,
+   "tokens": 63,
+   "tokens_s": 6.4,
+   "carga_modelo_s": 13.16,
+   "leer_pregunta_s": 25.72,
+   "cpu_sistema_media_pct": 22.6,
+   "temp_inicio_c": 54.9,
+   "temp_max_c": 62.6,
+   "mem_disponible_min_mb": 1360,
+   "swap_max_mb": 349,
+   "pss_web_pico_mb": 28.0
+  },
+  {
+   "estado": "ok",
+   "ttft_cliente_s": 44.2,
+   "total_cliente_s": 54.8,
+   "tokens": 63,
+   "tokens_s": 5.9,
+   "carga_modelo_s": 12.92,
+   "leer_pregunta_s": 31.11,
+   "cpu_sistema_media_pct": 23.7,
+   "temp_inicio_c": 56.0,
+   "temp_max_c": 64.2,
+   "mem_disponible_min_mb": 1363,
+   "swap_max_mb": 349,
+   "pss_web_pico_mb": 28.0
+  }
+ ],
+ "db_bytes": 152256,
+ "pss_web_final_mb": 28.0
+}

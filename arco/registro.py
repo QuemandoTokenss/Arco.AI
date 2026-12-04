@@ -23,6 +23,7 @@ from pathlib import Path
 
 import psutil
 
+from . import bd
 from .termica import leer_temperatura
 
 RUTA = Path(os.environ.get("ARCO_DB", Path(__file__).resolve().parent.parent / "datos" / "arco.db"))
@@ -43,12 +44,9 @@ CREATE INDEX IF NOT EXISTS medidas_momento ON medidas(momento);
 
 
 def abrir(ruta):
-    ruta = Path(ruta)
-    ruta.parent.mkdir(parents=True, exist_ok=True)
-    con = sqlite3.connect(ruta, timeout=5)
-    con.execute("PRAGMA journal_mode=WAL")      # lectores (web) y escritor (este hilo) a la vez
+    bd.migrar(ruta)                             # esquema al día (no borra nada); WAL activado
+    con = bd.conectar(ruta)                     # conexión propia de este hilo, con claves foráneas
     con.execute("PRAGMA synchronous=NORMAL")    # menos escrituras en la microSD
-    con.executescript(ESQUEMA)
     return con
 
 
@@ -79,12 +77,13 @@ def hilo_registro(cola, ruta=RUTA, sesion=None, periodo=PERIODO, estado_registro
                 medidas = dato.get("medidas") or {}
                 con.execute(
                     "INSERT INTO respuestas (momento, sesion, origen, tema, pregunta, estado, modo, fuentes, espera_s,"
-                    " total_s, tokens, tokens_s, limite, sin_fuente, error) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                    " total_s, tokens, tokens_s, limite, sin_fuente, error, usuario_id, texto)"
+                    " VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
                     (ahora, sesion, dato.get("origen"), dato.get("tema"), dato.get("pregunta"), dato.get("estado"),
                      dato.get("modo"), json.dumps([f["titulo"] for f in dato.get("fuentes", [])], ensure_ascii=False),
                      dato.get("espera_s"), dato.get("total_s"), medidas.get("tokens"), medidas.get("tokens_por_segundo"),
                      int(bool(medidas.get("limite"))), json.dumps(medidas.get("sin_fuente") or [], ensure_ascii=False),
-                     dato.get("error")))
+                     dato.get("error"), dato.get("usuario"), (dato.get("texto") or "")[:8000]))
             elif tipo == "pulsacion":
                 con.execute("INSERT INTO eventos VALUES (?,?,?,?)",
                             (ahora, sesion, "pulsacion", "aceptada" if dato else "ignorada"))
@@ -100,7 +99,7 @@ def hilo_registro(cola, ruta=RUTA, sesion=None, periodo=PERIODO, estado_registro
         con.close()
 
 
-def resumen(ruta=RUTA, sesion=None, horas=2):
+def resumen(ruta=RUTA, sesion=None, horas=2, usuario=None):
     """Lo que enseña la web. Conexión de SOLO LECTURA: nunca bloquea al hilo que escribe."""
     ruta = Path(ruta)
     if not ruta.exists():
@@ -108,7 +107,11 @@ def resumen(ruta=RUTA, sesion=None, horas=2):
     con = sqlite3.connect(f"file:{ruta}?mode=ro", uri=True, timeout=2)
     try:
         con.row_factory = sqlite3.Row
-        filtro, args = ("WHERE sesion = ?", (sesion,)) if sesion else ("", ())
+        # las respuestas y su resumen son SOLO del usuario; la temperatura y la CPU son de la placa
+        condiciones, args = ["usuario_id IS ?"], [usuario]
+        if sesion:
+            condiciones.append("sesion = ?"); args.append(sesion)
+        filtro, args = "WHERE " + " AND ".join(condiciones), tuple(args)
         total = con.execute(f"SELECT COUNT(*) n, SUM(estado='ok' AND modo NOT IN ('sin_apuntes')) ok,"
                             f" SUM(modo='sin_apuntes') fuera, SUM(estado='error') errores,"
                             f" SUM(estado='enfriando') calor, AVG(tokens_s) tokens_s, AVG(espera_s) espera,"
@@ -119,8 +122,9 @@ def resumen(ruta=RUTA, sesion=None, horas=2):
         desde = time.time() - horas * 3600
         serie = con.execute("SELECT momento, temperatura, cpu FROM medidas WHERE momento > ? ORDER BY momento",
                             (desde,)).fetchall()
-        pulsaciones = con.execute(f"SELECT detalle, COUNT(*) n FROM eventos {filtro} GROUP BY detalle", args).fetchall()
-        total_historico = con.execute("SELECT COUNT(*) FROM respuestas").fetchone()[0]
+        pulsaciones = con.execute("SELECT detalle, COUNT(*) n FROM eventos" + (" WHERE sesion = ?" if sesion else "")
+                                  + " GROUP BY detalle", (sesion,) if sesion else ()).fetchall()
+        total_historico = con.execute("SELECT COUNT(*) FROM respuestas WHERE usuario_id IS ?", (usuario,)).fetchone()[0]
     finally:
         con.close()
     return {

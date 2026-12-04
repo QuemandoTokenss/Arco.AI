@@ -27,11 +27,28 @@
         <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M7.5 2.5h5M8.5 2.5v5L3.8 15.6A1.3 1.3 0 0 0 5 17.5h10a1.3 1.3 0 0 0 1.2-1.9L11.5 7.5v-5"/><path d="M6 12.5h8"/></svg>
         <span>Laboratorio</span>
       </button>
+      <button type="button" class="herramienta progreso-boton" id="abrirProgreso" aria-haspopup="dialog">
+        <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3 17h14"/><path d="M5 14V9M9 14V5M13 14v-3M17 14V7" stroke-linecap="round"/></svg>
+        <span>Mi progreso</span>
+      </button>
       <button type="button" class="herramienta" id="abrirHistorial" aria-haspopup="dialog">
         <svg viewBox="0 0 20 20" aria-hidden="true"><ellipse cx="10" cy="4.5" rx="6.5" ry="2.5"/><path d="M3.5 4.5v11c0 1.4 2.9 2.5 6.5 2.5s6.5-1.1 6.5-2.5v-11M3.5 10c0 1.4 2.9 2.5 6.5 2.5s6.5-1.1 6.5-2.5"/></svg>
         <span>Historial</span>
       </button>
     </nav>
+    <div class="cuenta">
+      <button type="button" class="herramienta usuario" id="botonUsuario" aria-haspopup="menu" aria-expanded="false" aria-controls="menuUsuario">
+        <i class="avatar" id="avatar" aria-hidden="true"></i><span id="nombreUsuario">…</span>
+      </button>
+      <div class="menu-usuario" id="menuUsuario" role="menu" hidden>
+        <p class="menu-quien">Sesión iniciada como <b id="menuNombre"></b></p>
+        <button type="button" role="menuitem" id="menuProgreso">Mi progreso</button>
+        <button type="button" role="menuitem" class="solo-estrecho" data-pulsa="abrirLab">Laboratorio</button>
+        <button type="button" role="menuitem" class="solo-estrecho" data-pulsa="abrirHistorial">Historial</button>
+        <button type="button" role="menuitem" class="solo-estrecho" data-pulsa="pausarMovimiento">Pausar o reanudar la animación</button>
+        <button type="button" role="menuitem" id="menuSalir" class="salir">Cerrar sesión</button>
+      </div>
+    </div>
     <p class="estado-barra" role="status" aria-live="polite"><i aria-hidden="true"></i><span id="estadoTexto">Arrancando</span></p>
     <button type="button" class="herramienta rpi" id="abrirCentro" aria-haspopup="dialog" aria-label="Estado de mi Raspberry">
         <svg viewBox="0 0 20 20" aria-hidden="true"><rect x="5" y="5" width="10" height="10" rx="1.6"/><rect x="8.2" y="8.2" width="3.6" height="3.6" rx=".6"/><path d="M8 2.2v2.8M12 2.2v2.8M8 15v2.8M12 15v2.8M2.2 8h2.8M2.2 12h2.8M15 8h2.8M15 12h2.8"/></svg>
@@ -45,7 +62,7 @@
       <!-- PORTADA: el procesador conectado a los cuatro temas -->
       <section class="portada" id="portada" aria-labelledby="titulo">
         <div class="portada-texto">
-          <h1 id="titulo">¿Qué quieres <span class="brillo">entender</span> hoy?</h1>
+          <h1 id="titulo">¿Qué quieres <span class="brillo">entender</span> hoy<span id="saludoNombre"></span>?</h1>
           <button type="button" class="boton volver-chat" id="volverChat" hidden>Volver a la conversación</button>
         </div>
         <div class="placa-base" id="placaBase">
@@ -307,6 +324,13 @@
     </div>
   </dialog>
 
+  <!-- Mi progreso: dominio estimado, cobertura, actividad y tests (progreso.js) -->
+  <dialog class="ventana progreso" id="dialogoProgreso" aria-labelledby="progresoTitulo">
+    <button type="button" class="cerrar" id="cerrarProgreso" aria-label="Cerrar Mi progreso">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
+    <div id="progreso"><p class="cargando">Cargando…</p></div>
+  </dialog>
+
   <!-- Apunte completo -->
   <dialog class="cajon" id="dialogoFuente" aria-labelledby="fuenteTitulo">
     <form method="dialog"><button class="cerrar" aria-label="Cerrar el apunte">
@@ -338,7 +362,12 @@
     <form method="dialog"><button class="cerrar" aria-label="Cerrar el historial">
       <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button></form>
     <h2 id="historialTitulo">Historial</h2>
-    <p class="ventana-sub" id="historialSub">Lo que ha guardado el hilo de registro en la base de datos SQLite.</p>
+    <p class="ventana-sub" id="historialSub">Tus conversaciones y lo que ha guardado el hilo de registro en la base de datos SQLite. Solo ves tus datos.</p>
+    <section class="conversaciones" aria-labelledby="tConversaciones">
+      <h3 id="tConversaciones">Mis conversaciones</h3>
+      <ol class="lista-conversaciones" id="listaConversaciones"></ol>
+      <button type="button" class="boton-linea" id="masConversaciones" hidden>Cargar conversaciones anteriores</button>
+    </section>
     <div id="historial"></div>
   </dialog>
 

@@ -11,10 +11,10 @@ import os
 import threading
 from pathlib import Path
 
-from flask import Flask, jsonify, request, send_from_directory
+from flask import Flask, g, jsonify, redirect, request, send_from_directory
 from werkzeug.exceptions import HTTPException
 
-from . import VERSION, metricas, registro as registro_db, termica
+from . import VERSION, aprendizaje, bd, cuentas, metricas, registro as registro_db, termica
 from .estado import ColaLlena, EquipoCaliente, PreguntaDuplicada, ProcesoIADetenido, TelemetriaBloqueada
 from .hardware import modelo_placa, simular_pulsacion
 from .hilos import lanzar_repaso
@@ -58,8 +58,10 @@ def rechazo(error, estado):
 
 
 def crear_app(estado, cola_preguntas, biblioteca, pulsador=None, simulado=False, pines=(17, 27), pid_ia=None,
-              aviso_gpio=None, registro=None, comprobacion=None):
+              aviso_gpio=None, registro=None, comprobacion=None, ruta_db=None):
     app = Flask(__name__, static_folder=str(ESTATICOS), static_url_path="/static")
+    ruta_db = ruta_db or (registro[0] if registro else registro_db.RUTA)
+    bd.migrar(ruta_db, biblioteca)        # esquema y banco de preguntas al día; nunca borra datos
     app.config["MAX_CONTENT_LENGTH"] = 16 * 1024
     preguntas = biblioteca.todas_las_preguntas()
     permitidos = hosts_permitidos()
@@ -70,6 +72,17 @@ def crear_app(estado, cola_preguntas, biblioteca, pulsador=None, simulado=False,
         if permitidos is not None and request.host.rsplit(":", 1)[0] not in permitidos \
                 and request.host not in permitidos:
             return jsonify(error="Host no permitido."), 403
+
+    app.limitadores = cuentas.instalar(app, ruta_db)   # sesión, CSRF y rutas privadas (después de solo_local)
+    aprendizaje.instalar(app, ruta_db)
+
+    @app.before_request
+    def anotar_usuario_activo():
+        if g.get("usuario"):
+            estado.marcar_activo(g.usuario["id"])    # dueño de las pulsaciones del botón físico
+
+    def uid():
+        return g.usuario["id"]
 
     @app.after_request
     def cabeceras(respuesta):
@@ -96,7 +109,15 @@ def crear_app(estado, cola_preguntas, biblioteca, pulsador=None, simulado=False,
 
     @app.get("/")
     def inicio():
+        if not g.usuario:
+            return redirect("/entrar")
         return send_from_directory(ESTATICOS, "index.html")
+
+    @app.get("/entrar")
+    def pantalla_entrar():
+        if g.usuario:
+            return redirect("/")
+        return send_from_directory(ESTATICOS, "entrar.html")
 
     @app.get("/api/sistema")
     def sistema():
@@ -129,7 +150,7 @@ def crear_app(estado, cola_preguntas, biblioteca, pulsador=None, simulado=False,
         datos = request.get_json(silent=True)
         if not isinstance(datos, dict) or not isinstance(datos.get("sesion"), str):
             return jsonify(error="Falta la sesión actual de ARCO.AI."), 400
-        if not estado.solicitar_cancelacion(pid, datos["sesion"]):
+        if not estado.solicitar_cancelacion(pid, datos["sesion"], usuario=uid()):
             return jsonify(error="La respuesta ya no está en curso."), 409
         return jsonify(ok=True), 202
 
@@ -159,12 +180,12 @@ def crear_app(estado, cola_preguntas, biblioteca, pulsador=None, simulado=False,
             return jsonify(error=f"La pregunta debe tener entre 1 y {MAX_LONGITUD} caracteres."), 400
         detalle = bool(datos.get("detalle"))
         try:
-            pid = estado.nueva_pregunta(texto, "web", detalle, evitar_duplicado=True)
+            pid = estado.nueva_pregunta(texto, "web", detalle, evitar_duplicado=True, usuario=uid())
         except PreguntaDuplicada as error:
             return jsonify(id=error.args[0])
         except (ColaLlena, EquipoCaliente, ProcesoIADetenido, TelemetriaBloqueada) as error:
             return rechazo(error, estado)
-        cola_preguntas.put((pid, texto, detalle, None, "web"))
+        cola_preguntas.put((pid, texto, detalle, None, "web", uid()))   # el usuario separa el contexto del chat
         return jsonify(id=pid)
 
     @app.post("/api/repaso")
@@ -176,7 +197,7 @@ def crear_app(estado, cola_preguntas, biblioteca, pulsador=None, simulado=False,
         if tema is not None and (not isinstance(tema, str) or tema not in biblioteca.temas):
             return jsonify(error="Ese tema no existe."), 400
         try:
-            return jsonify(id=lanzar_repaso(estado, cola_preguntas, preguntas, "repaso", tema))
+            return jsonify(id=lanzar_repaso(estado, cola_preguntas, preguntas, "repaso", tema, usuario=uid()))
         except (ColaLlena, EquipoCaliente, ProcesoIADetenido, TelemetriaBloqueada) as error:
             return rechazo(error, estado)
 
@@ -192,8 +213,9 @@ def crear_app(estado, cola_preguntas, biblioteca, pulsador=None, simulado=False,
                 estado.esperar_cambio(desde, esperar)
             finally:
                 esperas.release()
-        datos = estado.foto(desde=desde)
+        datos = estado.foto(desde=desde, usuario=uid())     # solo los mensajes de este usuario
         datos["simulado"] = simulado
+        datos["usuario"] = g.usuario["nombre"]
         return jsonify(datos)
 
     @app.get("/api/historial")
@@ -203,7 +225,7 @@ def crear_app(estado, cola_preguntas, biblioteca, pulsador=None, simulado=False,
             return jsonify(activo=False, motivo="Registro no configurado.")
         ruta, info = registro
         try:
-            datos = registro_db.resumen(ruta, info.get("sesion"))
+            datos = registro_db.resumen(ruta, info.get("sesion"), usuario=uid())
         except Exception as error:   # base de datos bloqueada o dañada: la web sigue
             return jsonify(activo=False, motivo=f"No se puede leer la base de datos: {error}")
         return jsonify(activo=info.get("activo", False), motivo=info.get("motivo"),

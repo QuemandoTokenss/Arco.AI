@@ -89,11 +89,22 @@ def navegador():
         b.close()
 
 
-def abrir(navegador, url, ancho=1280, alto=800, **opciones):
+def entrar(pg, url, usuario="alumno", clave="clave-de-prueba-1"):
+    """Abre sesión por la API (page.request comparte las cookies con la página)."""
+    csrf = pg.request.get(url + "/api/auth/yo").json()["csrf"]
+    datos = {"usuario": usuario, "contrasena": clave, "confirmar": clave}
+    r = pg.request.post(url + "/api/auth/registro", data=datos, headers={"X-CSRF-Token": csrf})
+    if r.status == 409:
+        r = pg.request.post(url + "/api/auth/entrar", data=datos, headers={"X-CSRF-Token": csrf})
+    assert r.ok, r.text()
+
+
+def abrir(navegador, url, ancho=1280, alto=800, usuario="alumno", **opciones):
     # wait_for_function de Playwright evalúa texto (eval) y la CSP de ARCO.AI lo prohíbe, como debe.
     # Por eso estas pruebas la saltan; test_csp_real abre la web CON la CSP y comprueba que nada choca.
     opciones.setdefault("bypass_csp", True)
     pg = navegador.new_page(viewport={"width": ancho, "height": alto}, **opciones)
+    entrar(pg, url, usuario)
     pg.errores = []
     pg.on("console", lambda m: pg.errores.append(m.text)
           if m.type == "error" and "status of 4" not in m.text and "status of 5" not in m.text else None)
@@ -532,6 +543,7 @@ def test_avisos_de_fiabilidad_y_copiar(navegador):
 def test_csp_real(navegador, servidor):
     """Con la Content-Security-Policy activa: carga, laboratorio (import dinámico), historial y una pregunta."""
     pg = navegador.new_page(viewport={"width": 1366, "height": 768})
+    entrar(pg, servidor)
     avisos = []
     pg.on("console", lambda m: avisos.append(m.text) if m.type in ("error", "warning") else None)
     pg.on("pageerror", lambda e: avisos.append(str(e)))
@@ -545,6 +557,9 @@ def test_csp_real(navegador, servidor):
     pg.click("#abrirHistorial")
     pg.wait_for_selector("#historial dl, #historial .vacio")
     pg.keyboard.press("Escape")
+    pg.click("#abrirProgreso")                                       # import dinámico de progreso.js con la CSP
+    pg.wait_for_selector(".prog-temas .prog-tema")
+    pg.click("#cerrarProgreso")
     n = pg.locator(".msg.ia.ok").count()
     pg.fill("#pregunta", "¿Qué es la memoria virtual?")
     pg.keyboard.press("Enter")
@@ -711,3 +726,72 @@ def test_boton_raspberry_a_la_derecha(pagina):
     pg = pagina
     assert pg.evaluate("document.querySelector('.barra').lastElementChild.id") == "abrirCentro"
     assert caja(pg, "#abrirCentro")["x"] > caja(pg, ".estado-barra")["x"]
+
+
+# ---------------------------------------------------------------- acceso, Mi progreso y tests
+def test_pantalla_de_acceso_registro_y_errores(navegador, servidor):
+    pg = navegador.new_page(viewport={"width": 1280, "height": 800})
+    errores = []
+    pg.on("pageerror", lambda e: errores.append(str(e)))
+    pg.goto(servidor)
+    assert pg.url.endswith("/entrar")                                  # sin sesión: pantalla de acceso
+    pg.fill("#usuario", "nadie")
+    pg.fill("#contrasena", "clave-incorrecta")
+    pg.click("#enviarAcceso")
+    pg.wait_for_selector("#errorAcceso:not([hidden])")
+    assert "incorrectos" in pg.inner_text("#errorAcceso")
+    pg.click("#tabRegistro")
+    assert pg.locator("#campoConfirmar").is_visible()
+    pg.fill("#usuario", "nuevo_alumno")
+    pg.fill("#contrasena", "clave-de-prueba-1")
+    pg.fill("#confirmar", "otra-distinta-1")
+    pg.click("#enviarAcceso")
+    assert "no coinciden" in pg.inner_text("#errorAcceso")             # aviso antes de enviar
+    pg.click(".ojo[data-para=contrasena]")
+    assert pg.get_attribute("#contrasena", "type") == "text"           # mostrar contraseña
+    pg.fill("#confirmar", "clave-de-prueba-1")
+    pg.click("#enviarAcceso")
+    pg.wait_for_url(servidor + "/")
+    pg.wait_for_selector(".modulo", state="attached")
+    assert "nuevo_alumno" in pg.inner_text("#titulo")                  # bienvenida personalizada
+    pg.click("#botonUsuario")
+    pg.click("#menuSalir")
+    pg.wait_for_url("**/entrar")
+    assert errores == []
+    pg.close()
+
+
+def test_mi_progreso_y_un_test_completo(navegador, servidor):
+    pg = abrir(navegador, servidor, usuario="estudiante_test")
+    pg.click("#abrirProgreso")
+    pg.wait_for_selector(".prog-bienvenida")                           # usuario nuevo: estado inicial sin datos
+    assert pg.locator(".prog-tema").count() == 4
+    assert "Sin evaluar" in pg.inner_text(".prog-resumen")
+    pg.click("[data-test=memoria_cache]")
+    for i in range(6):
+        pg.wait_for_selector(".test-opcion")
+        pg.locator(".test-opcion").first.click()
+        pg.wait_for_selector(".test-correccion.bien, .test-correccion.mal")
+        assert pg.locator(".test-opcion.correcta").count() == 1
+        pg.click("[data-siguiente]")
+    pg.wait_for_selector(".test-final")
+    pg.click("[data-panel]")
+    pg.wait_for_selector(".prog-temas")
+    tarjeta = pg.locator(".prog-tema", has_text="Memoria caché")
+    assert "6/12 preguntas distintas" in tarjeta.inner_text()
+    assert pg.locator(".prog-ultimas li").count() == 6
+    assert pg.errores == []
+    pg.close()
+
+
+def test_dos_usuarios_no_ven_lo_mismo(navegador, servidor):
+    a = abrir(navegador, servidor, usuario="usuaria_a")
+    b = abrir(navegador, servidor, usuario="usuario_b")
+    a.fill("#pregunta", "¿Qué es el CPI?")
+    a.keyboard.press("Enter")
+    a.wait_for_selector(".msg.ia.ok")
+    b.wait_for_timeout(800)
+    assert b.locator(".msg").count() == 0                              # B no ve la conversación de A
+    assert b.evaluate("document.documentElement.dataset.modo") == "portada"
+    a.close()
+    b.close()

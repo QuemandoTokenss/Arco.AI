@@ -20,6 +20,7 @@ import threading
 from pathlib import Path
 from urllib.parse import urlsplit
 
+from . import bd
 from .biblioteca import Biblioteca
 from .estado import MAX_PENDIENTES, Cancelaciones, Estado
 from .hardware import PIN_LED, PIN_PULSADOR, crear_hardware, es_raspberry
@@ -51,6 +52,7 @@ def main():
     puerto = int(os.environ.get("ARCO_PUERTO", 5000))
     biblioteca = Biblioteca(APUNTES)
     preguntas = biblioteca.todas_las_preguntas()
+    bd.migrar(RUTA_DB, biblioteca)   # esquema y banco de preguntas al día ANTES de arrancar hilos (nunca borra datos)
 
     cola_preguntas = mp.Queue()
     cola_respuestas = mp.Queue()

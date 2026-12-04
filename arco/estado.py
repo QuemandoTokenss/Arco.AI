@@ -17,7 +17,10 @@ from uuid import uuid4
 
 from .termica import BLOQUEOS, SIN_SENSOR
 
-MAX_MENSAJES = 40  # conversación reciente; no guardamos historial
+MAX_MENSAJES = 40   # conversación reciente POR USUARIO en memoria (el historial completo está en SQLite)
+MAX_TOTAL = 400     # tope global de mensajes en memoria, por muchos usuarios que haya
+ACTIVO_S = 1800     # el pulsador físico pregunta para quien haya usado la web en los últimos 30 min
+TODOS = object()    # foto()/cancelar sin filtrar por usuario (pruebas y procesos internos)
 MAX_PENDIENTES = int(os.environ.get("ARCO_MAX_PENDIENTES", 3))
 
 
@@ -88,6 +91,7 @@ class Estado:
         self._led = False          # lo que el hilo de respuestas ha escrito en el GPIO
         self._pulsaciones = 0      # pulsaciones reales del botón físico (o simulado)
         self._pulsacion_aceptada = True
+        self._activo = (None, 0.0)  # (usuario, momento) del último uso de la web: dueño de las pulsaciones
 
     # ------------------------------------------------------------ ayudas internas (con el Lock ya tomado)
     def _cambio(self, *mensajes):
@@ -95,14 +99,24 @@ class Estado:
         self._aviso.notify_all()
         for m in mensajes:
             m["v"] = self._version
-        if len(self._mensajes) > MAX_MENSAJES:
-            for viejo in self._mensajes[:-MAX_MENSAJES]:
-                if viejo["rol"] == "ia":
-                    self._respuestas.pop(viejo["id"], None)
-            del self._mensajes[:-MAX_MENSAJES]
+
+    def _recortar(self, usuario):
+        """Memoria acotada: como mucho MAX_MENSAJES por usuario y MAX_TOTAL en total.
+        Se quitan las preguntas terminadas más antiguas (con su respuesta); nunca una pendiente."""
+        def quitar(condicion, sobran):
+            for m in list(self._mensajes):
+                if sobran <= 0:
+                    break
+                if m["rol"] == "alumno" and condicion(m) and m["id"] not in self._pendientes:
+                    self._mensajes = [x for x in self._mensajes if x["id"] != m["id"]]
+                    self._respuestas.pop(m["id"], None)
+                    sobran -= 2
+        propios = sum(1 for m in self._mensajes if m.get("usuario") == usuario)
+        quitar(lambda m: m.get("usuario") == usuario, propios - MAX_MENSAJES)
+        quitar(lambda m: True, len(self._mensajes) - MAX_TOTAL)
 
     # ------------------------------------------------------------ preguntas
-    def nueva_pregunta(self, texto, origen, detalle=False, tema=None, *, evitar_duplicado=False):
+    def nueva_pregunta(self, texto, origen, detalle=False, tema=None, *, evitar_duplicado=False, usuario=None):
         """Guarda la pregunta y un hueco para su respuesta. Devuelve el id.
 
         Lanza ColaLlena si ya hay max_pendientes esperando y EquipoCaliente si la
@@ -120,7 +134,7 @@ class Estado:
                 raise TelemetriaBloqueada(BLOQUEOS[nombre])
             if evitar_duplicado:
                 for m in reversed(self._mensajes):
-                    if (m["rol"] == "alumno" and m["id"] in self._pendientes
+                    if (m["rol"] == "alumno" and m["id"] in self._pendientes and m.get("usuario") == usuario
                             and (m["texto"], m["origen"], m["detalle"], m["tema"]) == (texto, origen, detalle, tema)):
                         raise PreguntaDuplicada(m["id"])
             if len(self._pendientes) >= self.max_pendientes:
@@ -128,21 +142,24 @@ class Estado:
             pid = self._siguiente_id
             self._siguiente_id += 1
             alumno = {"id": pid, "rol": "alumno", "texto": texto, "origen": origen,
-                      "detalle": detalle, "tema": tema}
+                      "detalle": detalle, "tema": tema, "usuario": usuario}
             respuesta = {"id": pid, "rol": "ia", "texto": "", "estado": "en_cola",
                          "fuentes": [], "modo": None, "origen": origen, "tema": tema,
-                         "creada": time.time()}
+                         "creada": time.time(), "usuario": usuario}
             self._mensajes += [alumno, respuesta]
+            self._recortar(usuario)
             self._respuestas[pid] = respuesta
             self._pendientes.add(pid)
             self._cambio(alumno, respuesta)
             return pid
 
-    def solicitar_cancelacion(self, pid, sesion):
-        """Marca una respuesta pendiente de la sesión y conserva su plaza hasta el acuse de P2."""
+    def solicitar_cancelacion(self, pid, sesion, usuario=TODOS):
+        """Marca una respuesta pendiente de la sesión (y del usuario) y conserva su plaza hasta el acuse de P2."""
         with self._lock:
             r = self._respuestas.get(pid)
             if self.cancelacion is None or sesion != self.sesion or not r or pid not in self._pendientes:
+                return False
+            if usuario is not TODOS and r.get("usuario") != usuario:
                 return False
             if r.get("modo") == "sin_apuntes":
                 return False
@@ -227,6 +244,16 @@ class Estado:
             self._pulsacion_aceptada = aceptada
             self._cambio()
 
+    def marcar_activo(self, usuario):
+        with self._lock:
+            self._activo = (usuario, time.time())
+
+    def usuario_pulsador(self):
+        """Dueño de una pulsación del botón físico: el último usuario que usó la web (30 min)."""
+        with self._lock:
+            usuario, momento = self._activo
+            return usuario if usuario is not None and time.time() - momento <= ACTIVO_S else None
+
     def ia_trabajando(self):
         with self._lock:
             return bool(self._pendientes)
@@ -242,6 +269,7 @@ class Estado:
             fuentes = r.get("fuentes", [])
             tema = r.get("tema") or (fuentes[0].get("tema") if fuentes else None)   # pregunta libre: tema del 1.er apunte
             return {"pregunta": pregunta.get("texto"), "origen": r.get("origen"), "tema": tema,
+                    "usuario": r.get("usuario"), "texto": r.get("texto", ""),
                     "detalle": pregunta.get("detalle"), "estado": r["estado"], "modo": r.get("modo"),
                     "fuentes": [dict(f) for f in fuentes], "medidas": dict(r.get("medidas") or {}),
                     "error": r.get("error"),
@@ -260,7 +288,7 @@ class Estado:
         with self._aviso:
             return self._aviso.wait_for(lambda: self._version > desde, timeout=segundos)
 
-    def foto(self, desde=0):
+    def foto(self, desde=0, usuario=TODOS):
         """Copia del estado para la web. Fuera del Lock nadie modifica la copia.
 
         Con `desde` solo se envían los mensajes que han cambiado después de esa
@@ -272,8 +300,10 @@ class Estado:
                 "version": self._version,
                 "sesion": self.sesion,
                 "mensajes": [dict(m, fuentes=list(m.get("fuentes", [])))
-                             for m in self._mensajes if m.get("v", 0) > desde],
-                "ids": [m["id"] for m in self._mensajes if m["rol"] == "alumno"],
+                             for m in self._mensajes if m.get("v", 0) > desde
+                             and (usuario is TODOS or m.get("usuario") == usuario)],
+                "ids": [m["id"] for m in self._mensajes if m["rol"] == "alumno"
+                        and (usuario is TODOS or m.get("usuario") == usuario)],
                 "pendientes": len(self._pendientes),
                 "ia_detenida": self._ia_detenida,
                 "max_pendientes": self.max_pendientes,

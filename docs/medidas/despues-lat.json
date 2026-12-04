@@ -1,0 +1,41 @@
+{
+ "etiqueta": "despues-lat",
+ "release": "2026-11-25-qwen-cuentas",
+ "prompt": "¿Qué es la localidad espacial en la memoria caché?",
+ "reps": 0,
+ "registro_ms": 140.0,
+ "login_ms": 100.7,
+ "reposo": {
+  "cpu_sistema_pct": 1.5,
+  "pss_web_mb": 28.0,
+  "pss_ia_mb": 24.6,
+  "mem_disponible_mb": 3018,
+  "swap_usada_mb": 346,
+  "temp_c": 53.8
+ },
+ "latencias": {
+  "/api/estado?desde=0": {
+   "media_ms": 2.19,
+   "p95_ms": 2.38
+  },
+  "/api/temas": {
+   "media_ms": 2.25,
+   "p95_ms": 2.79
+  },
+  "/api/historial": {
+   "media_ms": 2.83,
+   "p95_ms": 3.09
+  },
+  "/api/progreso": {
+   "media_ms": 3.23,
+   "p95_ms": 3.39
+  },
+  "/api/conversaciones": {
+   "media_ms": 2.6,
+   "p95_ms": 2.81
+  }
+ },
+ "generaciones": [],
+ "db_bytes": 209192,
+ "pss_web_final_mb": 28.1
+}

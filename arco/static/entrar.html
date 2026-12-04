@@ -1,0 +1,84 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark">
+  <title>Entrar · ARCO.AI</title>
+  <link rel="icon" href="/static/simbolo.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/static/entrar.css">
+</head>
+<body>
+  <main class="acceso">
+    <!-- Ilustración: un chip cuyas pistas se dibujan una sola vez al cargar (sin bucles) -->
+    <section class="escena" aria-hidden="true">
+      <svg class="placa" viewBox="0 0 420 420">
+        <g class="pistas">
+          <path d="M210 120V30M170 120V60H90M250 120V60h80M120 170H40M120 210H20M120 250H40M300 170h80M300 210h100M300 250h80M170 300v60H90M210 300v90M250 300v60h80"/>
+        </g>
+        <g class="nodos">
+          <circle cx="210" cy="30" r="5"/><circle cx="90" cy="60" r="5"/><circle cx="330" cy="60" r="5"/><circle cx="40" cy="170" r="5"/>
+          <circle cx="20" cy="210" r="5"/><circle cx="40" cy="250" r="5"/><circle cx="380" cy="170" r="5"/><circle cx="400" cy="210" r="5"/>
+          <circle cx="380" cy="250" r="5"/><circle cx="90" cy="360" r="5"/><circle cx="210" cy="390" r="5"/><circle cx="330" cy="360" r="5"/>
+        </g>
+        <rect class="encapsulado" x="120" y="120" width="180" height="180" rx="14"/>
+        <rect class="dado" x="150" y="150" width="120" height="120" rx="8"/>
+        <g class="bloques">
+          <rect x="162" y="162" width="44" height="28" rx="3"/><rect x="214" y="162" width="44" height="28" rx="3"/>
+          <rect x="162" y="198" width="96" height="22" rx="3"/>
+          <rect x="162" y="228" width="28" height="30" rx="3"/><rect x="196" y="228" width="28" height="30" rx="3"/><rect x="230" y="228" width="28" height="30" rx="3"/>
+        </g>
+        <text x="210" y="142" text-anchor="middle">ARCO-1</text>
+      </svg>
+      <ul class="rasgos">
+        <li><b>Caché</b> · <b>Memoria virtual</b> · <b>Rendimiento</b> · <b>Paralelismo</b></li>
+        <li>IA local en tu Raspberry Pi 5: nada sale de la placa</li>
+      </ul>
+    </section>
+
+    <section class="tarjeta" aria-labelledby="tituloAcceso">
+      <p class="marca"><img src="/static/simbolo.svg" alt="" width="34" height="34"><span>ARCO<b>.AI</b></span></p>
+      <h1 id="tituloAcceso">Tu tutor de Arquitectura de Computadores</h1>
+      <p class="sub" id="subAcceso">Inicia sesión para seguir con tu progreso.</p>
+
+      <div class="pestanas-acceso" role="tablist" aria-label="Acceso">
+        <button type="button" role="tab" id="tabEntrar" aria-selected="true" aria-controls="formAcceso">Iniciar sesión</button>
+        <button type="button" role="tab" id="tabRegistro" aria-selected="false" aria-controls="formAcceso">Crear cuenta</button>
+        <i class="indicador" aria-hidden="true"></i>
+      </div>
+
+      <form id="formAcceso" role="tabpanel" aria-labelledby="tabEntrar" novalidate>
+        <label class="campo">
+          <span>Nombre de usuario</span>
+          <input id="usuario" name="usuario" autocomplete="username" autocapitalize="none" spellcheck="false"
+                 maxlength="32" required>
+          <small class="ayuda" id="ayudaUsuario" hidden>3-32 caracteres: letras sin tilde, números, punto, guion o guion bajo.</small>
+        </label>
+        <label class="campo">
+          <span>Contraseña</span>
+          <span class="con-ojo">
+            <input id="contrasena" name="contrasena" type="password" autocomplete="current-password" maxlength="128" required>
+            <button type="button" class="ojo" data-para="contrasena" aria-label="Mostrar la contraseña" aria-pressed="false">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></svg>
+            </button>
+          </span>
+          <small class="ayuda" id="ayudaClave" hidden>Mínimo 8 caracteres.</small>
+        </label>
+        <label class="campo" id="campoConfirmar" hidden>
+          <span>Repite la contraseña</span>
+          <span class="con-ojo">
+            <input id="confirmar" name="confirmar" type="password" autocomplete="new-password" maxlength="128">
+            <button type="button" class="ojo" data-para="confirmar" aria-label="Mostrar la contraseña repetida" aria-pressed="false">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></svg>
+            </button>
+          </span>
+        </label>
+        <p class="error" id="errorAcceso" role="alert" hidden></p>
+        <button type="submit" class="principal" id="enviarAcceso"><span>Entrar</span></button>
+      </form>
+      <p class="pie-acceso">Sin correo ni servicios externos: tu cuenta vive solo en esta placa.</p>
+    </section>
+  </main>
+  <script src="/static/entrar.js"></script>
+</body>
+</html>

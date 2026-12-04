@@ -1,0 +1,10 @@
+{
+ "etiqueta": "antes",
+ "navegador": {
+  "pss_chromium_mb": 421.4,
+  "js_heap_usado_mb": 2.8,
+  "nodos_dom": 1470,
+  "cpu_chromium_reposo_pct": 0.4,
+  "procesos_chromium": 9
+ }
+}

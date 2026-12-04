@@ -17,7 +17,7 @@ from .estado import ColaLlena, EquipoCaliente, ProcesoIADetenido, TelemetriaBloq
 ESPERA = 0.2  # cada cuánto mira el hilo del pulsador si debe terminar (s)
 
 
-def lanzar_repaso(estado, cola_preguntas, preguntas, origen, tema=None):
+def lanzar_repaso(estado, cola_preguntas, preguntas, origen, tema=None, usuario=None):
     """Elige una pregunta de repaso y la manda a la IA.
 
     La usan el pulsador físico y el botón «Practicar» de la web: un único camino.
@@ -25,8 +25,8 @@ def lanzar_repaso(estado, cola_preguntas, preguntas, origen, tema=None):
     """
     candidatas = [(t, p) for t, p in preguntas if not tema or t == tema] or preguntas
     tema, texto = random.choice(candidatas)
-    pid = estado.nueva_pregunta(texto, origen, tema=tema)
-    cola_preguntas.put((pid, texto, False, tema))  # el tema limita la búsqueda en los apuntes
+    pid = estado.nueva_pregunta(texto, origen, tema=tema, usuario=usuario)
+    cola_preguntas.put((pid, texto, False, tema, origen, usuario))  # el tema limita la búsqueda en los apuntes
     return pid
 
 
@@ -39,9 +39,13 @@ def hilo_pulsador(pulsador, cola_preguntas, estado, preguntas, parar, registro=N
     while not parar.is_set():
         if not pulsador.wait_for_press(timeout=ESPERA):
             continue
+        usuario = estado.usuario_pulsador()        # la pregunta es de quien está usando la web
         try:
-            lanzar_repaso(estado, cola_preguntas, preguntas, "pulsador")
-            aceptada = True
+            if usuario is None:
+                aceptada = False                   # nadie ha iniciado sesión: la pulsación se ignora
+            else:
+                lanzar_repaso(estado, cola_preguntas, preguntas, "pulsador", usuario=usuario)
+                aceptada = True
         except (ColaLlena, EquipoCaliente, ProcesoIADetenido, TelemetriaBloqueada):
             aceptada = False                       # se ve en la web; no se encola nada
         estado.registrar_pulsacion(aceptada=aceptada)

@@ -1,0 +1,22 @@
+{
+ "etiqueta": "despues",
+ "navegador": {
+  "pss_chromium_mb": 422.0,
+  "js_heap_usado_mb": 2.8,
+  "nodos_dom": 1507,
+  "cpu_chromium_reposo_pct": 0.5,
+  "procesos_chromium": 9
+ },
+ "auth_5_simultaneos": {
+  "latencia_ms": [
+   109,
+   202,
+   303,
+   393,
+   492
+  ],
+  "total_ms": 518,
+  "pss_web_base_mb": 30.2,
+  "pss_web_pico_mb": 63.4
+ }
+}

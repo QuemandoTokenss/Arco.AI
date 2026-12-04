@@ -6,11 +6,11 @@ from arco.biblioteca import Biblioteca
 from arco.estado import Estado
 from arco.servidor import ESTATICOS, crear_app
 
-from conftest import APUNTES
+from conftest import APUNTES, con_sesion
 
 
 def cliente():
-    return crear_app(Estado(), queue.Queue(), Biblioteca(APUNTES)).test_client()
+    return con_sesion(crear_app(Estado(), queue.Queue(), Biblioteca(APUNTES)).test_client())
 
 
 def test_pagina_y_archivos():
@@ -29,9 +29,10 @@ def test_sin_recursos_externos():
 
 
 def test_peso_total_de_la_web():
-    """La web es ligera para la Raspberry: menos de 280 KB contando las fuentes (250 KB antes del centro de control)."""
+    """La web es ligera para la Raspberry: menos de 340 KB contando las fuentes (90 KB) y las páginas de acceso y
+    progreso. Límites anteriores: 250 KB (antes del centro de control) y 280 KB (antes de cuentas y tests)."""
     total = sum(f.stat().st_size for f in ESTATICOS.rglob("*") if f.is_file())
-    assert total < 280 * 1024, total
+    assert total < 340 * 1024, total
 
 
 def test_temas_traen_sus_apartados():

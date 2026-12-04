@@ -1,0 +1,101 @@
+/* ARCO.AI · acceso. Misma identidad que la app (silicio oscuro, cobre, azul eléctrico).
+   Movimiento solo al cargar (las pistas del chip se dibujan una vez) y en las transiciones:
+   ningún bucle permanente, nada que repinte mientras el alumno escribe. */
+@font-face { font-family: "Plex"; src: url("fuentes/ibm-plex-sans-latin-400-normal.woff2") format("woff2"); font-weight: 400; font-display: swap; }
+@font-face { font-family: "Plex"; src: url("fuentes/ibm-plex-sans-latin-500-normal.woff2") format("woff2"); font-weight: 500; font-display: swap; }
+@font-face { font-family: "Plex"; src: url("fuentes/ibm-plex-sans-latin-600-normal.woff2") format("woff2"); font-weight: 600; font-display: swap; }
+@font-face { font-family: "Plex Mono"; src: url("fuentes/ibm-plex-mono-latin-400-normal.woff2") format("woff2"); font-weight: 400; font-display: swap; }
+:root {
+  --silicio: #0A0F1C; --oblea: #0F1627; --oblea-2: #141D33; --traza: #1D2942; --traza-2: #2C3B5E; --traza-3: #3E5180;
+  --texto: #E8ECF6; --gris: #A0AAC6; --gris-2: #7D89A8; --azul: #4C8DFF; --azul-claro: #8DB6FF; --violeta: #A08CFF;
+  --cobre: #C9864C; --cobre-claro: #F0B27A; --rojo: #FF5A6E; --verde: #45D0A0;
+  --expresiva: cubic-bezier(.4, .14, .3, 1); --productiva: cubic-bezier(.2, 0, .38, .9);
+  color-scheme: dark;
+}
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+html, body { margin: 0; min-height: 100%; }
+body {
+  font: 400 17px/1.55 "Plex", system-ui, sans-serif; color: var(--texto); -webkit-font-smoothing: antialiased;
+  background: radial-gradient(60% 55% at 22% 30%, rgba(76, 141, 255, .14), transparent 70%),
+              radial-gradient(45% 45% at 85% 80%, rgba(160, 140, 255, .1), transparent 70%), var(--silicio);
+  background-attachment: fixed;
+}
+button, input { font: inherit; color: inherit; }
+:focus-visible { outline: 2px solid var(--azul-claro); outline-offset: 3px; border-radius: 8px; }
+
+.acceso { min-height: 100vh; display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 460px); align-items: center;
+  gap: clamp(24px, 5vw, 80px); width: min(1100px, 100% - 48px); margin: 0 auto; padding: 32px 0; }
+
+/* Escena */
+.escena { display: grid; justify-items: center; gap: 22px; }
+.placa { width: min(100%, 420px); height: auto; overflow: visible; }
+.pistas path { fill: none; stroke: var(--cobre); stroke-width: 3; stroke-linecap: round; stroke-linejoin: round;
+  stroke-dasharray: 1600; animation: trazar 1.8s var(--expresiva) .15s both; }
+.nodos circle { fill: var(--silicio); stroke: var(--cobre-claro); stroke-width: 2.5; animation: aparecer .5s var(--productiva) 1.3s both; }
+.encapsulado { fill: var(--oblea); stroke: var(--azul); stroke-width: 2.5; }
+.dado { fill: var(--oblea-2); stroke: var(--traza-3); }
+.bloques rect { fill: rgba(76, 141, 255, .12); stroke: var(--traza-3); animation: aparecer .4s var(--productiva) both; }
+.bloques rect:nth-child(2) { animation-delay: .1s; } .bloques rect:nth-child(3) { animation-delay: .2s; fill: rgba(160, 140, 255, .14); }
+.bloques rect:nth-child(4) { animation-delay: .3s; } .bloques rect:nth-child(5) { animation-delay: .38s; } .bloques rect:nth-child(6) { animation-delay: .46s; }
+.placa text { font: 400 11px "Plex Mono", monospace; letter-spacing: 3px; fill: var(--gris-2); }
+@keyframes trazar { from { stroke-dashoffset: 1600; } }
+@keyframes aparecer { from { opacity: 0; } }
+.rasgos { list-style: none; margin: 0; padding: 0; text-align: center; color: var(--gris); font-size: .95rem; }
+.rasgos b { color: var(--texto); font-weight: 500; }
+.rasgos li + li { margin-top: 4px; font-size: .88rem; color: var(--gris-2); }
+
+/* Tarjeta */
+.tarjeta { position: relative; padding: 34px 34px 26px; border-radius: 24px; border: 1px solid var(--traza-2);
+  background: linear-gradient(180deg, rgba(20, 29, 51, .96), rgba(15, 22, 39, .96));
+  box-shadow: 0 40px 90px -40px rgba(0, 0, 0, .8); animation: entrar .5s var(--expresiva) both; }
+.tarjeta::before { content: ""; position: absolute; inset: 0 24px auto; height: 2px; border-radius: 2px;
+  background: linear-gradient(90deg, transparent, var(--azul), var(--violeta), transparent); }
+@keyframes entrar { from { opacity: 0; transform: translateY(14px) scale(.985); } }
+.saliendo .tarjeta { opacity: 0; transform: scale(.98); transition: opacity .2s, transform .2s; }
+.marca { display: flex; align-items: center; gap: 10px; margin: 0 0 18px; font-weight: 600; font-size: 1.2rem; letter-spacing: .03em; }
+.marca b { font-weight: 500; color: var(--cobre-claro); }
+h1 { margin: 0; font-size: 1.65rem; line-height: 1.2; font-weight: 600; letter-spacing: -.015em; }
+.sub { margin: 8px 0 22px; color: var(--gris); font-size: .97rem; }
+
+.pestanas-acceso { position: relative; display: grid; grid-template-columns: 1fr 1fr; padding: 4px; margin-bottom: 20px;
+  border-radius: 14px; background: var(--silicio); border: 1px solid var(--traza); }
+.pestanas-acceso button { position: relative; z-index: 1; min-height: 42px; border: 0; border-radius: 10px; background: none;
+  cursor: pointer; color: var(--gris); font-weight: 500; transition: color .2s var(--productiva); }
+.pestanas-acceso button[aria-selected="true"] { color: var(--texto); }
+.indicador { position: absolute; top: 4px; bottom: 4px; left: 4px; width: calc(50% - 4px); border-radius: 10px;
+  background: var(--oblea-2); box-shadow: 0 0 0 1px var(--traza-2); transition: transform .3s var(--expresiva); }
+.registro .indicador { transform: translateX(100%); }
+
+.campo { display: grid; gap: 6px; margin-bottom: 14px; font-size: .9rem; color: var(--gris); }
+.campo input { width: 100%; min-height: 50px; padding: 12px 14px; border-radius: 12px; border: 1px solid var(--traza-2);
+  background: var(--silicio); font-size: 1.02rem; outline: none; transition: border-color .15s, box-shadow .15s; }
+.campo input:focus { border-color: var(--azul); box-shadow: 0 0 0 3px rgba(76, 141, 255, .22); }
+.con-ojo { position: relative; display: block; }
+.con-ojo input { padding-right: 54px; }
+.ojo { position: absolute; top: 3px; right: 3px; width: 44px; height: 44px; border: 0; border-radius: 9px; background: none; cursor: pointer; color: var(--gris); }
+.ojo:hover { color: var(--texto); background: var(--oblea-2); }
+.ojo svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 1.7; }
+.ojo[aria-pressed="true"] { color: var(--azul-claro); }
+.ayuda { color: var(--gris-2); font-size: .8rem; }
+.error { margin: 4px 0 14px; padding: 10px 14px; border-radius: 10px; border: 1px solid rgba(255, 90, 110, .45);
+  background: rgba(255, 90, 110, .08); color: #FFC2CB; font-size: .92rem; }
+.sacudir { animation: sacudir .35s var(--productiva); }
+@keyframes sacudir { 25% { transform: translateX(-5px); } 60% { transform: translateX(4px); } }
+.principal { width: 100%; min-height: 52px; border: 0; border-radius: 14px; cursor: pointer; font-weight: 600; font-size: 1.02rem; color: #fff;
+  background: linear-gradient(135deg, var(--azul), var(--violeta)); transition: transform .2s var(--expresiva), box-shadow .2s, opacity .2s; }
+.principal:hover { transform: translateY(-1px); box-shadow: 0 10px 28px -12px var(--azul); }
+.principal:active { transform: scale(.985); }
+.principal:disabled { opacity: .7; cursor: progress; }
+.cargando span::after { content: "…"; }
+.pie-acceso { margin: 18px 0 0; text-align: center; color: var(--gris-2); font-size: .82rem; }
+
+@media (max-width: 860px) {
+  .acceso { grid-template-columns: minmax(0, 1fr); width: min(480px, 100% - 32px); padding: 20px 0; gap: 16px; }
+  .escena { order: -1; }
+  .placa { width: min(52vw, 200px); }
+  .rasgos { display: none; }
+  .tarjeta { padding: 26px 20px 20px; }
+}
+@media (max-height: 560px) and (min-width: 861px) { .placa { width: min(100%, 300px); } .rasgos { display: none; } }
+@media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; transition: none !important; } }

@@ -77,10 +77,21 @@ function poner(id, texto) {  // escribe solo si cambia: menos trabajo de DOM y d
 const coma = (n, d = 1) => Number(n).toFixed(d).replace(".", ",");
 const ahora = () => Date.now() / 1000 + desfase;
 
-async function api(ruta, datos) {
-  const opciones = datos === undefined ? {} : { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(datos) };
-  const r = await fetch(ruta, opciones);
+// Sesión: el token CSRF va en cada POST (cabecera X-CSRF-Token). Sin sesión, a la pantalla de acceso.
+const cuenta = { nombre: null, csrf: null };
+async function leerCuenta() {
+  const r = await fetch("/api/auth/yo", { credentials: "same-origin" });
+  const d = await r.json();
+  cuenta.nombre = d.usuario;
+  cuenta.csrf = d.csrf;
+  return d;
+}
+async function api(ruta, datos, reintento = true) {
+  const opciones = datos === undefined ? {} : { method: "POST", headers: { "Content-Type": "application/json", "X-CSRF-Token": cuenta.csrf || "" }, body: JSON.stringify(datos) };
+  const r = await fetch(ruta, { credentials: "same-origin", ...opciones });
   const json = await r.json().catch(() => ({}));
+  if (r.status === 401) { location.replace("/entrar"); throw new Error(json.error || "Inicia sesión para continuar."); }
+  if (r.status === 403 && json.motivo === "csrf" && reintento) { await leerCuenta(); return api(ruta, datos, false); }
   if (!r.ok) { const e = new Error(json.error || `Error ${r.status}`); e.motivo = json.motivo; throw e; }
   return json;
 }
@@ -580,6 +591,7 @@ async function refrescar() {
     const esperar = primeraCarga || sinServidor ? 0 : 20;
     const sesion = foto ? `&sesion=${foto.sesion}` : "";
     const f = await api(`/api/estado?desde=${version}&esperar=${esperar}${sesion}`);
+    if (cuenta.nombre && f.usuario && f.usuario !== cuenta.nombre) { location.reload(); return; }   // otra cuenta en otra pestaña
     if (foto && f.sesion !== foto.sesion) {
       // Los identificadores vuelven a empezar al reiniciar el servidor.
       lista.replaceChildren();
@@ -1215,9 +1227,32 @@ function polilinea(serie, indice, ancho, alto, min, max) {
     .map((p) => `${(((p[0] - t0) / (t1 - t0 || 1)) * ancho).toFixed(1)},${(alto - ((Math.min(max, Math.max(min, p[indice])) - min) / (max - min)) * alto).toFixed(1)}`).join(" ");
 }
 
+// Conversaciones guardadas del propio alumno, de 10 en 10 hacia atrás (nunca todas en memoria)
+let conversacionesAntes = null;
+async function cargarConversaciones(reiniciar) {
+  const lista = $("listaConversaciones");
+  if (reiniciar) { lista.replaceChildren(); conversacionesAntes = null; }
+  let d;
+  try { d = await api(`/api/conversaciones?limite=10${conversacionesAntes ? `&antes=${conversacionesAntes}` : ""}`); } catch { return; }
+  for (const c of d.conversaciones) {
+    const li = document.createElement("li");
+    const fecha = new Date(c.momento * 1000).toLocaleString("es-ES", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
+    li.innerHTML = `<details><summary><span class="conv-pregunta"></span><span class="conv-fecha">${escapar(fecha)}${c.tema && TEMAS[c.tema] ? " · " + escapar(TEMAS[c.tema].titulo) : ""}</span></summary>
+      <div class="texto"></div></details>`;
+    li.querySelector(".conv-pregunta").textContent = c.pregunta || "";
+    li.querySelector(".texto").innerHTML = c.texto ? markdown(c.texto) : `<p class="vacio">${c.estado === "ok" ? "Sin texto guardado." : "Sin respuesta (" + escapar(c.estado || "") + ")."}</p>`;
+    lista.append(li);
+    conversacionesAntes = c.id;
+  }
+  if (!lista.children.length) lista.innerHTML = '<li class="vacio">Todavía no hay conversaciones guardadas.</li>';
+  $("masConversaciones").hidden = !d.mas;
+}
+$("masConversaciones").addEventListener("click", () => cargarConversaciones(false));
+
 async function abrirHistorial() {
   const d = $("dialogoHistorial");
   d.showModal();
+  cargarConversaciones(true);
   const caja = $("historial");
   caja.innerHTML = '<p class="cargando">Leyendo la base de datos…</p>';
   const h = await leerHistorial();
@@ -1269,7 +1304,7 @@ async function abrirHistorial() {
           : '<p class="vacio">Sin datos.</p>'}
         <h3 style="margin-top:22px">Pulsador</h3>
         <p class="vacio">Pulsaciones en esta sesión: ${escapar(pulsos)}.</p>
-        <p class="vacio" style="margin-top:14px">Respuestas guardadas en total, todas las sesiones: ${historico}.</p>
+        <p class="vacio" style="margin-top:14px">Tus respuestas guardadas, todas las sesiones: ${historico}.</p>
       </section>
     </div>`;
 }
@@ -1302,8 +1337,65 @@ document.querySelectorAll("dialog").forEach((d) => d.addEventListener("click", (
 }));
 
 // ---------------------------------------------------------------- arranque
+// ---------------------------------------------------------------- cuenta: menú, bienvenida, progreso y latido de estudio
+function pintarCuenta() {
+  poner("nombreUsuario", cuenta.nombre);
+  poner("menuNombre", cuenta.nombre);
+  poner("avatar", cuenta.nombre.slice(0, 1).toUpperCase());
+  poner("saludoNombre", `, ${cuenta.nombre}`);
+  $("botonUsuario").setAttribute("aria-label", `Cuenta de ${cuenta.nombre}`);
+}
+const menu = $("menuUsuario");
+function abrirMenu(abrir) {
+  menu.hidden = !abrir;
+  $("botonUsuario").setAttribute("aria-expanded", String(abrir));
+  if (abrir) menu.querySelector("button").focus();
+}
+$("botonUsuario").addEventListener("click", () => abrirMenu(menu.hidden));
+menu.addEventListener("keydown", (e) => {
+  const items = [...menu.querySelectorAll("button")];
+  const i = items.indexOf(document.activeElement);
+  if (e.key === "Escape") { abrirMenu(false); $("botonUsuario").focus(); }
+  if (e.key === "ArrowDown" || e.key === "ArrowUp") { e.preventDefault(); items[(i + (e.key === "ArrowDown" ? 1 : items.length - 1)) % items.length].focus(); }
+});
+document.addEventListener("pointerdown", (e) => { if (!menu.hidden && !e.target.closest(".cuenta")) abrirMenu(false); });
+menu.querySelectorAll("[data-pulsa]").forEach((b) => b.addEventListener("click", () => { abrirMenu(false); $(b.dataset.pulsa).click(); }));
+$("menuSalir").addEventListener("click", async () => {
+  try { await api("/api/auth/salir", {}); } catch { /* aunque falle, se sale */ }
+  location.replace("/entrar");
+});
+
+let progresoMod = null;
+async function abrirProgreso() {
+  abrirMenu(false);
+  const d = $("dialogoProgreso");
+  if (!d.open) d.showModal();
+  try {
+    progresoMod = progresoMod || await import("/static/progreso.js");
+    progresoMod.montar($("progreso"), { api, escapar, coma, TEMAS, abrirFuente, markdown,
+      volverAlChat() { d.close(); campo.focus(); } });
+  } catch {
+    $("progreso").innerHTML = '<p class="vacio">No se ha podido cargar Mi progreso.</p>';
+  }
+}
+$("abrirProgreso").addEventListener("click", abrirProgreso);
+$("menuProgreso").addEventListener("click", abrirProgreso);
+$("cerrarProgreso").addEventListener("click", () => $("dialogoProgreso").close());
+
+// Tiempo de estudio: un latido cada 2 min, SOLO si la pestaña se ve y el alumno ha hecho algo
+// (teclear, pulsar, desplazarse) en esos 2 min. La inactividad no cuenta como estudio.
+let ultimaInteraccion = Date.now();
+for (const tipo of ["keydown", "pointerdown", "wheel", "touchstart"]) addEventListener(tipo, () => { ultimaInteraccion = Date.now(); }, { passive: true });
+setInterval(() => {
+  if (!document.hidden && Date.now() - ultimaInteraccion < 120000) api("/api/actividad", {}).catch(() => {});
+}, 120000);
+
 encender();
-Promise.all([cargarTemas(), cargarSistema()]).then(refrescar);
+leerCuenta().then((d) => {
+  if (!d.usuario) { location.replace("/entrar"); return; }
+  pintarCuenta();
+  return Promise.all([cargarTemas(), cargarSistema()]).then(refrescar);
+}).catch(() => { sinServidor = true; pintarEstado(); });
 // Modo estudio por defecto; la preferencia se recuerda en este navegador.
 // SQLite añade las muestras cada 30 s; al abrir el historial se consulta inmediatamente.
 let panelGuardado = false;
