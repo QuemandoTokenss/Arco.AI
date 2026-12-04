@@ -23,7 +23,8 @@ from urllib.parse import urlsplit
 from . import bd
 from .biblioteca import Biblioteca
 from .estado import MAX_PENDIENTES, Cancelaciones, Estado
-from .hardware import PIN_LED, PIN_PULSADOR, crear_hardware, es_raspberry
+from .hardware import (PIN_LED, PIN_LED_2, PIN_PULSADOR, PIN_PULSADOR_2,
+                       abrir_segundo_modulo, crear_hardware, es_raspberry)
 from .hilos import hilo_pulsador, hilo_respuestas
 from .ia import proceso_ia
 from .registro import RUTA as RUTA_DB, hilo_registro
@@ -83,16 +84,26 @@ def main():
     if gpio["aviso"]:
         print(f"AVISO: {gpio['aviso']}", flush=True)
     simulado = gpio["simulado"]
+    led_extra = pulsador_extra = aviso_modulo_extra = None
+    if os.environ.get("ARCO_SEGUNDO_MODULO") == "1":
+        try:
+            led_extra, pulsador_extra = abrir_segundo_modulo()
+        except Exception as error:
+            aviso_modulo_extra = f"Segundo módulo desactivado: {error}"
+            print(f"AVISO: {aviso_modulo_extra}", flush=True)
     cola_registro = queue.Queue()     # dentro del proceso 1: basta una cola de hilos
     estado_registro = {}
     hilos = [
         threading.Thread(target=hilo_pulsador, name="pulsador",
                          args=(pulsador, cola_preguntas, estado, preguntas, parar, cola_registro)),
         threading.Thread(target=hilo_respuestas, name="respuestas",
-                         args=(cola_respuestas, estado, led, cola_registro, ia.sentinel, parar)),
+                         args=(cola_respuestas, estado, led, cola_registro, ia.sentinel, parar, led_extra)),
         threading.Thread(target=hilo_registro, name="registro",
                          args=(cola_registro, RUTA_DB), kwargs={"estado_registro": estado_registro}),
     ]
+    if pulsador_extra is not None:
+        hilos.append(threading.Thread(target=hilo_pulsador, name="pulsador-2",
+                                     args=(pulsador_extra, cola_preguntas, estado, preguntas, parar, cola_registro, 2)))
     for h in hilos:
         h.start()
 
@@ -100,7 +111,8 @@ def main():
     signal.signal(signal.SIGINT, al_recibir_sigterm)
     app = crear_app(estado, cola_preguntas, biblioteca, pulsador, simulado, (PIN_LED, PIN_PULSADOR), ia.pid,
                     aviso_gpio=gpio["aviso"], registro=(RUTA_DB, estado_registro),
-                    comprobacion=comprobacion)
+                    comprobacion=comprobacion, pulsador_extra=pulsador_extra,
+                    pines_extra=(PIN_LED_2, PIN_PULSADOR_2), aviso_modulo_extra=aviso_modulo_extra)
     print(f"ARCO.AI en http://localhost:{puerto}  ·  GPIO {'simulado' if simulado else 'real'}"
           f"  ·  IA {os.environ.get('ARCO_IA_URL') or 'simulada'}  ·  proceso IA pid {ia.pid}", flush=True)
     try:
@@ -108,12 +120,14 @@ def main():
     except KeyboardInterrupt:
         pass
     finally:
-        codigo = cerrar(parar, cola_preguntas, cola_respuestas, ia, hilos, led, pulsador, cola_registro)
+        codigo = cerrar(parar, cola_preguntas, cola_respuestas, ia, hilos, led, pulsador, cola_registro,
+                        led_extra, pulsador_extra)
         if codigo:
             os._exit(codigo)  # algo no terminó: salir igualmente, ya avisado
 
 
-def cerrar(parar, cola_preguntas, cola_respuestas, ia, hilos, led, pulsador, cola_registro=None):
+def cerrar(parar, cola_preguntas, cola_respuestas, ia, hilos, led, pulsador, cola_registro=None,
+           led_extra=None, pulsador_extra=None):
     """Cierre ordenado y comprobado. Devuelve 0 si todo terminó bien."""
     signal.signal(signal.SIGINT, signal.SIG_IGN)   # un segundo Ctrl+C no corta el cierre a medias
     signal.signal(signal.SIGTERM, signal.SIG_IGN)
@@ -136,6 +150,10 @@ def cerrar(parar, cola_preguntas, cola_respuestas, ia, hilos, led, pulsador, col
     led.off()                      # 5. LED apagado y GPIO liberados
     led.close()
     pulsador.close()
+    if led_extra is not None:
+        led_extra.off()
+        led_extra.close()
+        pulsador_extra.close()
     for cola in (cola_preguntas, cola_respuestas):
         cola.close()
         cola.cancel_join_thread()  # no esperar a datos que ya nadie va a leer

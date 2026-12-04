@@ -287,6 +287,7 @@
           <p class="ia-detalle centro-motor" id="cMotor">Arrancando…</p>
           <p class="ia-detalle" id="cMedida"></p>
           <button type="button" class="boton-linea" id="cComprobar" hidden>Volver a comprobar</button>
+          <button type="button" class="boton-linea" id="abrirPulsadores" aria-haspopup="dialog">Probar pulsadores</button>
         </section>
       <section class="instr" aria-labelledby="tProc">
         <div class="instr-fila"><h3 id="tProc">Procesos</h3><p class="cola" id="cola">Cola: –</p></div>
@@ -355,6 +356,19 @@
     <h2 id="labTitulo">Laboratorio</h2>
     <p class="ventana-sub">Calcula con los ejemplos de los apuntes. Cada ejercicio enlaza con su apartado.</p>
     <div id="lab"><p class="cargando">Cargando…</p></div>
+  </dialog>
+
+  <dialog class="ventana" id="dialogoPulsadores" aria-labelledby="pulsadoresTitulo">
+    <form method="dialog"><button class="cerrar" aria-label="Cerrar la prueba de pulsadores">×</button></form>
+    <h2 id="pulsadoresTitulo">Prueba de pulsadores</h2>
+    <p class="ventana-sub" id="pulsadoresModo" role="status"></p>
+    <p class="nota aviso-gpio" id="pulsadoresAviso" hidden></p>
+    <div class="prueba-pulsadores" id="modulosPulsador"></div>
+    <button type="button" class="boton-linea" id="probarRepasoWeb">Probar un repaso desde la web</button>
+    <p class="nota" id="pulsadoresResultado" role="status"></p>
+    <h3>Últimas pulsaciones de tu cuenta</h3>
+    <p id="pulsadoresVacio">Aún no se ha detectado ninguna.</p>
+    <ol class="eventos-pulsador" id="eventosPulsador" aria-live="polite"></ol>
   </dialog>
 
   <!-- Historial: lo que ha guardado el hilo de registro en SQLite -->

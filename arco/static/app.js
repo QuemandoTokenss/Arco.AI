@@ -526,6 +526,7 @@ function pintarEstado() {
   poner("consolaEstado", foto?.motor.modo === "ollama_pruebas" ? `${palabra} · demo simulada`
     : foto?.motor.modo === "ollama" && foto.motor.ok ? `${palabra} · Qwen` : palabra);
   poner("consolaDetalle", detalleConsola(estado));
+  if ($("dialogoPulsadores").open) pintarPruebaPulsadores();
   if (!foto) return;
 
   // IA local
@@ -590,7 +591,9 @@ async function refrescar() {
   try {
     const esperar = primeraCarga || sinServidor ? 0 : 20;
     const sesion = foto ? `&sesion=${foto.sesion}` : "";
-    const f = await api(`/api/estado?desde=${version}&esperar=${esperar}${sesion}`);
+    const control = progresoMod?.controlActivo();
+    const test = control ? `&control_test=${encodeURIComponent(control)}` : "";
+    const f = await api(`/api/estado?desde=${version}&esperar=${esperar}${sesion}${test}`);
     if (cuenta.nombre && f.usuario && f.usuario !== cuenta.nombre) { location.reload(); return; }   // otra cuenta en otra pestaña
     if (foto && f.sesion !== foto.sesion) {
       // Los identificadores vuelven a empezar al reiniciar el servidor.
@@ -607,6 +610,7 @@ async function refrescar() {
     foto = f;
     version = f.version;
     aplicarMensajes(f);
+    progresoMod?.recibirGestos(control, f.acciones_test ?? []);
     primeraCarga = false;
     // mientras la IA escribe, como mucho 4 actualizaciones por segundo (la Pi escribe unas 5 palabras/s)
     pausa = respuestasPendientes().length ? 250 : 0;
@@ -1311,6 +1315,81 @@ async function abrirHistorial() {
 $("abrirHistorial").addEventListener("click", abrirHistorial);
 $("verHistorial").addEventListener("click", abrirHistorial);
 
+// ---------------------------------------------------------------- prueba de los GPIO
+let ultimaListaPulsadores = "";
+function pintarPruebaPulsadores() {
+  poner("pulsadoresModo", sinServidor || !sistema ? "Sin conexión con ARCO. Las lecturas que se ven son las últimas recibidas."
+    : sistema.simulado ? "Modo simulado. Los botones de abajo prueban el repaso con pines virtuales."
+    : "GPIO real. Pulsa el módulo físico y mira si cambia la señal. Observa también la luz del módulo.");
+  for (const tarjeta of $("modulosPulsador").children) {
+    const info = foto?.pulsadores?.[tarjeta.dataset.modulo];
+    poner(tarjeta.querySelector(".nivel-pulsador"), !info ? "Señal aún sin leer"
+      : info.pulsado ? "Bajo · pulsado" : "Alto · suelto");
+    poner(tarjeta.querySelector(".cuenta-pulsador"),
+      `${info?.detectadas ?? 0} detectadas · ${info?.aceptadas ?? 0} enviadas al tutor`);
+    poner(tarjeta.querySelector(".estado-led-prueba"), `Salida LED: ${foto?.led ? "encendida" : "apagada"}`);
+  }
+  const clave = foto ? `${foto.sesion}/${foto.pulsaciones}` : "";
+  if (clave === ultimaListaPulsadores) return;
+  ultimaListaPulsadores = clave;
+  const eventos = foto?.eventos_pulsador ?? [];
+  $("pulsadoresVacio").hidden = eventos.length > 0;
+  $("eventosPulsador").replaceChildren(...eventos.map((evento) => {
+    const linea = document.createElement("li");
+    const resultado = evento.aceptada ? "repaso enviado" : evento.motivo || "repaso rechazado";
+    linea.textContent = `#${evento.numero} · Módulo ${evento.modulo} · ${resultado}`;
+    return linea;
+  }));
+}
+
+async function accionPulsador(boton, ruta, mensaje) {
+  boton.disabled = true;
+  poner("pulsadoresResultado", "");
+  try {
+    await api(ruta, {});
+    poner("pulsadoresResultado", mensaje);
+  } catch (error) {
+    poner("pulsadoresResultado", error.message);
+  } finally {
+    boton.disabled = false;
+  }
+}
+
+$("abrirPulsadores").addEventListener("click", async () => {
+  if (!sistema) await cargarSistema();
+  const lista = $("modulosPulsador");
+  lista.replaceChildren();
+  poner("pulsadoresResultado", "");
+  const aviso = [sistema?.aviso_gpio, sistema?.aviso_modulo_extra].filter(Boolean).join(" ");
+  poner("pulsadoresAviso", aviso);
+  $("pulsadoresAviso").hidden = !aviso;
+  $("probarRepasoWeb").hidden = !sistema || sistema.simulado;
+  for (const modulo of sistema?.modulos_pulsador ?? []) {
+    const tarjeta = document.createElement("section");
+    tarjeta.className = "modulo-pulsador";
+    tarjeta.dataset.modulo = modulo.numero;
+    tarjeta.innerHTML = '<h3></h3><p class="pin"></p><p class="nivel-pulsador"></p>'
+      + '<p class="cuenta-pulsador"></p><p class="estado-led-prueba"></p>';
+    poner(tarjeta.querySelector("h3"), `Módulo ${modulo.numero}`);
+    poner(tarjeta.querySelector(".pin"), `Entrada GPIO${modulo.pin_pulsador} · LED GPIO${modulo.pin_led}`);
+    if (sistema.simulado) {
+      const boton = document.createElement("button");
+      boton.type = "button";
+      boton.className = "boton-linea";
+      boton.textContent = `Simular pulsador ${modulo.numero}`;
+      boton.addEventListener("click", () => accionPulsador(boton, `/api/simular-pulsador/${modulo.numero}`,
+        "Pulsación simulada. Mira el resultado en el módulo y en la lista."));
+      tarjeta.append(boton);
+    }
+    lista.append(tarjeta);
+  }
+  ultimaListaPulsadores = "";
+  pintarPruebaPulsadores();
+  $("dialogoPulsadores").showModal();
+});
+$("probarRepasoWeb").addEventListener("click", () => accionPulsador($("probarRepasoWeb"), "/api/repaso",
+  "Repaso web enviado. La salida LED sigue al tutor; el contador del pulsador no cambia."));
+
 // ---------------------------------------------------------------- laboratorio (se descarga solo al abrirlo)
 let laboratorio = null;
 $("abrirLab").addEventListener("click", async () => {
@@ -1373,6 +1452,8 @@ async function abrirProgreso() {
   try {
     progresoMod = progresoMod || await import("/static/progreso.js");
     progresoMod.montar($("progreso"), { api, escapar, coma, TEMAS, abrirFuente, markdown,
+      mantenerSegundos: sistema?.mantener_pulsador_s,
+      estaVisible() { return d.open && !document.hidden; },
       volverAlChat() { d.close(); campo.focus(); } });
   } catch {
     $("progreso").innerHTML = '<p class="vacio">No se ha podido cargar Mi progreso.</p>';
@@ -1381,6 +1462,8 @@ async function abrirProgreso() {
 $("abrirProgreso").addEventListener("click", abrirProgreso);
 $("menuProgreso").addEventListener("click", abrirProgreso);
 $("cerrarProgreso").addEventListener("click", () => $("dialogoProgreso").close());
+$("dialogoProgreso").addEventListener("close", () => progresoMod?.abandonarTest());
+document.addEventListener("visibilitychange", () => progresoMod?.cambiarVisibilidad());
 
 // Tiempo de estudio: un latido cada 2 min, SOLO si la pestaña se ve y el alumno ha hecho algo
 // (teclear, pulsar, desplazarse) en esos 2 min. La inactividad no cuenta como estudio.

@@ -5,6 +5,11 @@
 
 let ctx = null;
 let caja = null;
+let vistaControl = null;
+let relojControl = null;
+let ultimoGesto = 0;
+let gestoActual = null;
+let solicitudTest = 0;
 const pct = (v) => (v === null || v === undefined ? "–" : `${Math.round(v * 100)} %`);
 const ESTADOS = {
   sin_evaluar: ["Sin evaluar", "neutro"], evidencia_insuficiente: ["Evidencia insuficiente", "neutro"],
@@ -28,6 +33,7 @@ function duracion(s) {
 }
 
 async function panel() {
+  abandonarTest();
   caja.innerHTML = '<p class="cargando">Calculando tu progreso…</p>';
   let d;
   try { d = await ctx.api("/api/progreso"); } catch (e) { caja.innerHTML = `<p class="vacio">${ctx.escapar(e.message)}</p>`; return; }
@@ -97,12 +103,82 @@ async function panel() {
 }
 
 // ------------------------------------------------------------------ tests
+export function controlActivo() { return vistaControl; }
+
+function estadoControl(texto) {
+  const estado = caja?.querySelector("[data-control-estado]");
+  if (estado) estado.textContent = texto;
+}
+
+function soltarControl() {
+  clearInterval(relojControl);
+  const vista = vistaControl;
+  vistaControl = null;
+  if (vista) ctx.api("/api/tests/pulsador", { vista, accion: "salir" }).catch(() => {});
+}
+
+async function tomarControl() {
+  if (!gestoActual || !ctx.estaVisible() || vistaControl) return;
+  const vista = crypto.randomUUID().replaceAll("-", "");
+  vistaControl = vista;
+  ultimoGesto = 0;
+  try {
+    await ctx.api("/api/tests/pulsador", { vista, accion: "activar" });
+    if (vistaControl !== vista) {
+      await ctx.api("/api/tests/pulsador", { vista, accion: "salir" });
+      return;
+    }
+    estadoControl("Pulsador listo.");
+    relojControl = setInterval(async () => {
+      try {
+        await ctx.api("/api/tests/pulsador", { vista, accion: "renovar" });
+      } catch {
+        if (vistaControl !== vista) return;
+        soltarControl();
+        estadoControl("Pulsador desconectado. Sal y vuelve a abrir el test para recuperarlo.");
+      }
+    }, 8000);
+  } catch {
+    if (vistaControl !== vista) return;
+    soltarControl();
+    estadoControl("No se pudo activar el pulsador. Puedes responder en pantalla.");
+  }
+}
+
+export function cambiarVisibilidad() {
+  if (ctx?.estaVisible()) tomarControl();
+  else soltarControl();
+}
+
+export function abandonarTest() {
+  solicitudTest += 1;
+  gestoActual = null;
+  soltarControl();
+}
+
+export function recibirGestos(vista, gestos) {
+  if (!vista || vista !== vistaControl || !ctx.estaVisible()) return;
+  for (const { numero, gesto } of gestos) {
+    if (vista !== vistaControl) break;
+    if (numero <= ultimoGesto) continue;
+    ultimoGesto = numero;
+    gestoActual?.(gesto);
+  }
+}
+
 async function empezarTest(tema) {
+  abandonarTest();
+  const solicitud = solicitudTest;
   caja.innerHTML = '<p class="cargando">Preparando el test…</p>';
   let t;
-  try { t = await ctx.api("/api/tests", { tema }); } catch (e) { caja.innerHTML = `<p class="vacio">${ctx.escapar(e.message)}</p>`; return; }
+  try { t = await ctx.api("/api/tests", { tema }); } catch (e) {
+    if (solicitud === solicitudTest) caja.innerHTML = `<p class="vacio">${ctx.escapar(e.message)}</p>`;
+    return;
+  }
+  if (solicitud !== solicitudTest) return;
   const estado = { t, i: 0, aciertos: 0 };
   pintarPregunta(estado);
+  tomarControl();
 }
 
 function pintarPregunta(e) {
@@ -118,6 +194,8 @@ function pintarPregunta(e) {
     <article class="test-pregunta" style="--color-tema:${color(p.tema)}">
       <p class="test-tema">${ctx.escapar(titulo(p.tema))} · ${["", "concepto", "aplicación", "cálculo"][p.dificultad]}</p>
       <h3>${ctx.escapar(p.enunciado)}</h3>
+      <p class="nota test-ayuda">Un toque avanza; mantén ${comaSegundos()} s para confirmar.</p>
+      <p class="nota" data-control-estado role="status">${vistaControl ? "Pulsador listo." : "Conectando el pulsador…"}</p>
       <div class="test-opciones" role="group" aria-label="Opciones">${p.opciones.map((o, n) =>
         `<button type="button" class="test-opcion" data-n="${n}"><b>${"ABCDEF"[n]}</b><span>${ctx.escapar(o)}</span></button>`).join("")}</div>
       <div class="test-correccion" aria-live="polite"></div>
@@ -125,20 +203,40 @@ function pintarPregunta(e) {
     <div class="test-pie"><button type="button" class="boton-linea" data-salir>Salir del test</button>
       <button type="button" class="boton" data-siguiente hidden>${i + 1 < t.preguntas.length ? "Siguiente pregunta" : "Ver el resultado"}</button></div>`;
   caja.querySelector("[data-salir]").addEventListener("click", panel);
+  const opciones = caja.querySelector(".test-opciones");
+  const sig = caja.querySelector("[data-siguiente]");
   const botones = [...caja.querySelectorAll(".test-opcion")];
+  let seleccion = 0;
+  function resaltar(n) {
+    seleccion = n;
+    botones.forEach((boton, i) => boton.classList.toggle("en-foco", i === n));
+  }
+  resaltar(0);
   botones[0].focus();
+  gestoActual = (gesto) => {
+    if (!sig.hidden) {
+      if (gesto === "confirmar") sig.click();
+      return;
+    }
+    if (opciones.classList.contains("respondida")) return;
+    if (gesto === "confirmar") botones[seleccion].click();
+    else botones[(seleccion + 1) % botones.length].focus();
+  };
+  botones.forEach((b, n) => b.addEventListener("focus", () => resaltar(n)));
   botones.forEach((b) => b.addEventListener("click", async () => {
-    if (caja.querySelector(".test-opciones").classList.contains("respondida")) return;   // sin doble envío
-    caja.querySelector(".test-opciones").classList.add("respondida");
+    if (opciones.classList.contains("respondida")) return;
+    opciones.classList.add("respondida");
     botones.forEach((x) => { x.disabled = true; });
     let r;
     try { r = await ctx.api(`/api/tests/${t.intento}/responder`, { pregunta: p.id, elegida: Number(b.dataset.n) }); }
     catch (err) {
+      if (!caja.contains(opciones)) return;
       caja.querySelector(".test-correccion").innerHTML = `<p class="vacio">${ctx.escapar(err.message)}</p>`;
       botones.forEach((x) => { x.disabled = false; });
-      caja.querySelector(".test-opciones").classList.remove("respondida");
+      opciones.classList.remove("respondida");
       return;
     }
+    if (!caja.contains(opciones)) return;
     e.aciertos = r.aciertos;
     botones[r.correcta].classList.add("correcta");
     if (!r.acierto) botones[r.elegida].classList.add("incorrecta");
@@ -148,7 +246,7 @@ function pintarPregunta(e) {
       <p>${ctx.escapar(r.explicacion)}</p>
       <button type="button" class="boton-linea" data-fuente>Ver en los apuntes: «${ctx.escapar(r.apartado)}»</button>`;
     c.querySelector("[data-fuente]").addEventListener("click", (ev) => ctx.abrirFuente({ tema: r.tema, titulo: r.apartado }, ev.currentTarget));
-    const sig = caja.querySelector("[data-siguiente]");
+    caja.querySelector(".test-ayuda").textContent = `Suelta el pulsador y vuelve a mantenerlo ${comaSegundos()} s para continuar.`;
     sig.hidden = false;
     sig.focus();
     sig.addEventListener("click", () => {
@@ -158,7 +256,10 @@ function pintarPregunta(e) {
   }));
 }
 
+function comaSegundos() { return ctx.coma(ctx.mantenerSegundos ?? 1.5); }
+
 function resultado(e, r) {
+  abandonarTest();
   const total = r.total, bien = r.aciertos;
   caja.innerHTML = `
     <header class="test-cabeza"><p class="prog-antetitulo">${e.t.tema ? `Test de ${ctx.escapar(titulo(e.t.tema))}` : "Test global"}</p>

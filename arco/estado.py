@@ -13,6 +13,7 @@ Estados de una respuesta:
 import os
 import threading
 import time
+from collections import deque
 from uuid import uuid4
 
 from .termica import BLOQUEOS, SIN_SENSOR
@@ -20,6 +21,7 @@ from .termica import BLOQUEOS, SIN_SENSOR
 MAX_MENSAJES = 40   # conversación reciente POR USUARIO en memoria (el historial completo está en SQLite)
 MAX_TOTAL = 400     # tope global de mensajes en memoria, por muchos usuarios que haya
 ACTIVO_S = 1800     # el pulsador físico pregunta para quien haya usado la web en los últimos 30 min
+CONTROL_TEST_S = 30  # el control caduca si la ventana desaparece sin avisar
 TODOS = object()    # foto()/cancelar sin filtrar por usuario (pruebas y procesos internos)
 MAX_PENDIENTES = int(os.environ.get("ARCO_MAX_PENDIENTES", 3))
 
@@ -92,6 +94,11 @@ class Estado:
         self._pulsaciones = 0      # pulsaciones reales del botón físico (o simulado)
         self._pulsacion_aceptada = True
         self._activo = (None, 0.0)  # (usuario, momento) del último uso de la web: dueño de las pulsaciones
+        self._pulsadores = {}
+        self._eventos_pulsador = deque(maxlen=12)
+        self._usuarios_simulacion = {}
+        self._control_test = None
+        self._acciones_test = deque(maxlen=32)
 
     # ------------------------------------------------------------ ayudas internas (con el Lock ya tomado)
     def _cambio(self, *mensajes):
@@ -238,21 +245,83 @@ class Estado:
                 self._led = encendido
                 self._cambio()
 
-    def registrar_pulsacion(self, aceptada):
+    def poner_pulsador(self, modulo, pulsado):
+        with self._lock:
+            info = self._pulsadores.setdefault(modulo, {"pulsado": False, "detectadas": 0, "aceptadas": 0})
+            if info["pulsado"] != pulsado:
+                info["pulsado"] = pulsado
+                self._cambio()
+
+    def registrar_pulsacion(self, aceptada, modulo=1, motivo=None, usuario=None):
         with self._lock:
             self._pulsaciones += 1
             self._pulsacion_aceptada = aceptada
+            info = self._pulsadores.setdefault(modulo, {"pulsado": False, "detectadas": 0, "aceptadas": 0})
+            info["detectadas"] += 1
+            info["aceptadas"] += int(aceptada)
+            self._eventos_pulsador.appendleft((usuario, {"numero": self._pulsaciones, "modulo": modulo,
+                                                         "aceptada": aceptada, "motivo": motivo}))
             self._cambio()
 
     def marcar_activo(self, usuario):
         with self._lock:
             self._activo = (usuario, time.time())
 
-    def usuario_pulsador(self):
+    def poner_usuario_simulacion(self, modulo, usuario):
+        with self._lock:
+            if usuario is None:
+                self._usuarios_simulacion.pop(modulo, None)
+            else:
+                self._usuarios_simulacion[modulo] = usuario
+
+    def usuario_pulsador(self, modulo=1):
         """Dueño de una pulsación del botón físico: el último usuario que usó la web (30 min)."""
         with self._lock:
+            if modulo in self._usuarios_simulacion:
+                return self._usuarios_simulacion[modulo]
             usuario, momento = self._activo
             return usuario if usuario is not None and time.time() - momento <= ACTIVO_S else None
+
+    def configurar_control_test(self, usuario, vista, accion):
+        with self._lock:
+            control = (usuario, vista)
+            actual = self._control_test
+            ahora = time.monotonic()
+            if accion == "activar":
+                self._control_test = (control, ahora + CONTROL_TEST_S)
+                if actual is None or actual[0] != control:
+                    self._acciones_test.clear()
+                    self._cambio()
+                return True
+            if accion == "renovar":
+                if actual is None or actual[0] != control or actual[1] <= ahora:
+                    return False
+                self._control_test = (control, ahora + CONTROL_TEST_S)
+                return True
+            if actual is not None and actual[0] == control:
+                self._control_test = None
+                self._acciones_test.clear()
+                self._cambio()
+            return True
+
+    def control_test(self, modulo):
+        with self._lock:
+            if self._control_test is None:
+                return None
+            control, vence = self._control_test
+            if time.monotonic() >= vence:
+                return None
+            simulado = self._usuarios_simulacion.get(modulo)
+            return control if simulado is None or control[0] == simulado else None
+
+    def gesto_test(self, control, gesto):
+        with self._lock:
+            if self._control_test is None:
+                return
+            activo, vence = self._control_test
+            if activo == control and time.monotonic() < vence:
+                self._cambio()
+                self._acciones_test.append({"numero": self._version, "gesto": gesto})
 
     def ia_trabajando(self):
         with self._lock:
@@ -288,7 +357,7 @@ class Estado:
         with self._aviso:
             return self._aviso.wait_for(lambda: self._version > desde, timeout=segundos)
 
-    def foto(self, desde=0, usuario=TODOS):
+    def foto(self, desde=0, usuario=TODOS, control_test=None):
         """Copia del estado para la web. Fuera del Lock nadie modifica la copia.
 
         Con `desde` solo se envían los mensajes que han cambiado después de esa
@@ -312,5 +381,10 @@ class Estado:
                 "led": self._led,
                 "pulsaciones": self._pulsaciones,
                 "pulsacion_aceptada": self._pulsacion_aceptada,
+                "pulsadores": {numero: dict(info) for numero, info in self._pulsadores.items()},
+                "eventos_pulsador": [dict(evento) for dueño, evento in self._eventos_pulsador
+                                     if usuario is TODOS or dueño == usuario],
+                "acciones_test": [dict(a) for a in self._acciones_test]
+                    if control_test and self._control_test and self._control_test[0] == (usuario, control_test) else [],
                 "hora": time.time(),
             }

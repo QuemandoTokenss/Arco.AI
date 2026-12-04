@@ -10,11 +10,13 @@ cuando se activa el Event `parar` (pulsador) o llega None por la cola (respuesta
 """
 import queue
 import random
+from time import monotonic
 from multiprocessing.connection import wait
 
 from .estado import ColaLlena, EquipoCaliente, ProcesoIADetenido, TelemetriaBloqueada
+from .hardware import ANTIRREBOTE_PULSADOR, MANTENER_PULSADOR
 
-ESPERA = 0.2  # cada cuánto mira el hilo del pulsador si debe terminar (s)
+MUESTREO_PULSADOR = 0.01
 
 
 def lanzar_repaso(estado, cola_preguntas, preguntas, origen, tema=None, usuario=None):
@@ -30,32 +32,57 @@ def lanzar_repaso(estado, cola_preguntas, preguntas, origen, tema=None, usuario=
     return pid
 
 
-def hilo_pulsador(pulsador, cola_preguntas, estado, preguntas, parar, registro=None):
-    """Hilo 1: espera al botón físico y lanza una pregunta de repaso.
-
-    Las dos esperas (pulsar y soltar) tienen tiempo límite para poder mirar el
-    Event `parar`: si se cierra el programa con el botón apretado, el hilo sale igual.
-    """
-    while not parar.is_set():
-        if not pulsador.wait_for_press(timeout=ESPERA):
+def hilo_pulsador(pulsador, cola_preguntas, estado, preguntas, parar, registro=None, modulo=1):
+    """Encola repasos o envía gestos a la vista activa de un test."""
+    estable = candidato = False
+    desde = monotonic()
+    control = None
+    mantenida = False
+    inicio = 0
+    estado.poner_pulsador(modulo, False)
+    motivos = {
+        ColaLlena: "Cola llena",
+        EquipoCaliente: "Pausa por temperatura",
+        ProcesoIADetenido: "Proceso del tutor detenido",
+        TelemetriaBloqueada: "Protección de la placa activa",
+    }
+    while not parar.wait(MUESTREO_PULSADOR):
+        pulsado = pulsador.is_pressed
+        ahora = monotonic()
+        if pulsado != candidato:
+            candidato, desde = pulsado, ahora
+        if estable and candidato and control is not None and not mantenida and ahora - inicio >= MANTENER_PULSADOR:
+            estado.gesto_test(control, "confirmar")
+            mantenida = True
+        if candidato == estable or ahora - desde < ANTIRREBOTE_PULSADOR:
             continue
-        usuario = estado.usuario_pulsador()        # la pregunta es de quien está usando la web
-        try:
-            if usuario is None:
-                aceptada = False                   # nadie ha iniciado sesión: la pulsación se ignora
-            else:
+        # Con lgpio el evento de GPIO Zero podía seguir activo tras soltar el pin.
+        # Solo una liberación medida y estable rearma la siguiente pulsación.
+        estable = candidato
+        estado.poner_pulsador(modulo, estable)
+        if not estable:
+            if control is not None and not mantenida:
+                estado.gesto_test(control, "confirmar" if desde - inicio >= MANTENER_PULSADOR else "avanzar")
+            control = None
+            continue
+        control = estado.control_test(modulo)
+        if control is not None:
+            inicio, mantenida = desde, False
+            continue
+        usuario = estado.usuario_pulsador(modulo)
+        motivo = "Nadie ha iniciado sesión" if usuario is None else None
+        if usuario is not None:
+            try:
                 lanzar_repaso(estado, cola_preguntas, preguntas, "pulsador", usuario=usuario)
-                aceptada = True
-        except (ColaLlena, EquipoCaliente, ProcesoIADetenido, TelemetriaBloqueada):
-            aceptada = False                       # se ve en la web; no se encola nada
-        estado.registrar_pulsacion(aceptada=aceptada)
+            except (ColaLlena, EquipoCaliente, ProcesoIADetenido, TelemetriaBloqueada) as error:
+                motivo = motivos[type(error)]
+        aceptada = motivo is None
+        estado.registrar_pulsacion(aceptada, modulo, motivo, usuario)
         if registro is not None:
             registro.put(("pulsacion", aceptada))  # el hilo 3 lo guarda en la base de datos
-        while pulsador.is_pressed and not parar.is_set():  # una pulsación = una pregunta
-            pulsador.wait_for_release(timeout=ESPERA)
 
 
-def hilo_respuestas(cola_respuestas, estado, led, registro=None, sentinel=None, parar=None):
+def hilo_respuestas(cola_respuestas, estado, led, registro=None, sentinel=None, parar=None, led_extra=None):
     """Hilo 2: recibe lo que manda la IA, lo guarda en el estado y controla el LED.
 
     Es el ÚNICO hilo que escribe en el LED, así no hace falta protegerlo. Después de
@@ -64,6 +91,8 @@ def hilo_respuestas(cola_respuestas, estado, led, registro=None, sentinel=None, 
     """
     def led_a(encender):
         led.on() if encender else led.off()
+        if led_extra is not None:
+            led_extra.on() if encender else led_extra.off()
         estado.poner_led(bool(led.is_lit))
 
     while True:

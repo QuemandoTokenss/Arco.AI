@@ -511,6 +511,13 @@ button:disabled { cursor: default; opacity: .5; }
 .herramienta:hover { color: var(--texto); background: var(--oblea-2); border-color: var(--traza-2); }
 .herramienta svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.4; stroke-linejoin: round; }
 
+.prueba-pulsadores { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 220px), 1fr)); gap: 12px; margin-block: 16px; }
+.modulo-pulsador { padding: 14px; border: 1px solid var(--traza-3); border-radius: 8px; }
+.modulo-pulsador h3, .modulo-pulsador p { margin: 0 0 8px; }
+.modulo-pulsador .pin, .eventos-pulsador { font-variant-numeric: tabular-nums; }
+.eventos-pulsador { padding-inline-start: 1.2em; }
+.eventos-pulsador li { margin-block: 5px; }
+
 /* ============================== el diagrama en la columna derecha ============================== */
 [data-modo="portada"] .sec-dado { display: none; }
 .ranura-dado .dado { width: 100%; }
@@ -948,6 +955,7 @@ html:not(.panel-lateral) { --col: 980px; }
   transition: border-color var(--rapido) var(--productiva), background-color var(--rapido) var(--productiva), transform var(--medio) var(--expresiva); }
 .test-opcion b { display: grid; place-items: center; width: 28px; height: 28px; flex: none; border-radius: 8px; background: var(--traza); font: 600 .85rem var(--mono); }
 .test-opcion:not(:disabled):hover { border-color: var(--azul); background: rgba(76, 141, 255, .08); transform: translateX(3px); }
+.test-opcion.en-foco:not(:disabled) { outline: 2px solid var(--azul); outline-offset: 2px; }
 .test-opcion:disabled { opacity: 1; cursor: default; }
 .respondida .test-opcion:not(.correcta):not(.incorrecta) { opacity: .5; }
 .test-opcion.correcta { border-color: var(--verde); background: rgba(69, 208, 160, .12); }
