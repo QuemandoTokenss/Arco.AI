@@ -36,7 +36,7 @@ from collections import deque
 from time import monotonic
 
 from .biblioteca import Biblioteca, es_saludo, normalizar
-from .fiabilidad import cifras_sin_fuente
+from .fiabilidad import calculo_comprobado, cifras_sin_fuente
 from .motor import Cancelada, SIN_APUNTES, crear_motor
 from .termica import BLOQUEOS, ProteccionTermica, leer_alertas_firmware
 
@@ -177,16 +177,20 @@ def proceso_ia(cola_preguntas, cola_respuestas, carpeta_apuntes, parar, motor=No
             for mensaje in ({"role": "user", "content": pregunta},
                             {"role": "assistant", "content": respuesta_anterior})
         ] if web else []
-        generador = motor.generar(pregunta_modelo, fragmentos, detalle, historial)
+        calculo = calculo_comprobado(pregunta_modelo, fragmentos) if motor.modo == "ollama" else None
+        generador = motor.generar(pregunta_modelo, fragmentos, detalle, historial, calculo)
 
         vigilante = Vigilante(motor, termica, parar, sensor_obligatorio=sensor_obligatorio,
                               cancelada=cancelada_por_usuario, plazo=monotonic() + duracion)
         vigilante.start()
         respuesta = []
         try:
+            if calculo:
+                cola_respuestas.put(("trozo", pid, calculo))
             for trozo in generador:
                 respuesta.append(trozo)
-                cola_respuestas.put(("trozo", pid, trozo))
+                if not calculo:
+                    cola_respuestas.put(("trozo", pid, trozo))
                 if vigilante.motivo:
                     raise Cancelada()
             vigilante.terminar()
@@ -196,7 +200,15 @@ def proceso_ia(cola_preguntas, cola_respuestas, carpeta_apuntes, parar, motor=No
                 raise RuntimeError("Ollama terminó sin generar texto. Puedes reintentar la pregunta.")
             medidas = motor.estadisticas
             texto_generado = "".join(respuesta)
-            dudosas = cifras_sin_fuente(texto_generado, fragmentos, texto) if fragmentos else []
+            if calculo:
+                if not any(c.isdigit() for c in texto_generado) and not (medidas or {}).get("limite"):
+                    cola_respuestas.put(("trozo", pid, "\n\n" + texto_generado.strip()))
+                    texto_generado = calculo + "\n\n" + texto_generado.strip()
+                else:
+                    texto_generado = calculo
+                    if medidas and medidas.get("limite"):
+                        medidas = dict(medidas, limite=False)
+            dudosas = cifras_sin_fuente(texto_generado, fragmentos, texto) if fragmentos and not calculo else []
             if dudosas:
                 medidas = dict(medidas or {}, sin_fuente=dudosas)
             cola_respuestas.put(("fin", pid, medidas))
