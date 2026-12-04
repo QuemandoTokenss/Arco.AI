@@ -28,17 +28,44 @@ let primeraCarga = true;
 function escapar(t) {
   return String(t).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 }
-function enLinea(t) {
-  return escapar(t)
+// Estudio: se resaltan la primera aparición de cada término clave del temario en el bloque
+// y las cifras con unidad. Solo añade <span>: el texto (y textContent) no cambia.
+const TERMINOS = new RegExp(`(?<![\\p{L}\\d-])(${["TLB", "AMAT", "Amdahl", "write-back", "write-through", "línea sucia", "bit de validez",
+  "tasa de fallos", "tasa de aciertos", "penalización por fallo", "tiempo de acierto", "localidad temporal", "localidad espacial",
+  "tabla de páginas", "fallo de página", "dirección virtual", "dirección física", "aceleración", "speedup", "CPI",
+  "sección crítica", "condición de carrera", "Lock", "GIL", "DRAM", "asociativa por conjuntos", "correspondencia directa"].join("|")})(?![\\p{L}\\d-])`, "giu");
+const CIFRA = /(?<![\p{L}\d.,])\d+(?:[.,]\d+)?\s?(?:ns|ms|µs|%|×(?!\s*\d)|GB|MB|KB|GHz|MHz|ciclos?|bits?|bytes?|veces)(?![\p{L}\d])/gu;
+function resaltar(html, vistos) {
+  let codigo = 0;
+  return html.split(/(<[^>]+>)/).map((s) => {
+    if (s[0] === "<") { codigo += s.startsWith("<code") ? 1 : s === "</code>" ? -1 : 0; return s; }
+    if (codigo) return s;
+    return s.replace(CIFRA, '<span class="cifra">$&</span>').replace(TERMINOS, (t) => {
+      const k = t.toLowerCase();
+      if (vistos.has(k)) return t;
+      vistos.add(k);
+      return `<span class="termino">${t}</span>`;
+    });
+  }).join("");
+}
+function enLinea(t, vistos = new Set()) {
+  return resaltar(escapar(t)
     .replace(/`([^`]+)`/g, "<code>$1</code>")
     .replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>")
-    .replace(/(^|[\s(])_([^_]+)_(?=[\s.,;:)]|$)/g, "$1<em>$2</em>");
+    .replace(/(^|[\s(])_([^_]+)_(?=[\s.,;:)]|$)/g, "$1<em>$2</em>"), vistos);
 }
-function bloqueMarkdown(b) {  // un párrafo o una lista
-  const l = b.split("\n").map((x) => x.replace(/^#{1,4}\s+/, ""));
-  if (l.every((x) => /^\s*[-*•] /.test(x))) return "<ul>" + l.map((x) => `<li>${enLinea(x.replace(/^\s*[-*•] /, ""))}</li>`).join("") + "</ul>";
-  if (l.every((x) => /^\s*\d+[.)] /.test(x))) return "<ol>" + l.map((x) => `<li>${enLinea(x.replace(/^\s*\d+[.)] /, ""))}</li>`).join("") + "</ol>";
-  return `<p>${l.map(enLinea).join("<br>")}</p>`;
+function bloqueMarkdown(b) {  // un párrafo o una lista (un título ### se ve como título)
+  const v = new Set();
+  let l = b.split("\n");
+  if (/^#{1,4}\s+/.test(l[0])) {
+    const h = `<h4>${enLinea(l[0].replace(/^#{1,4}\s+/, ""), v)}</h4>`;
+    return l.length > 1 ? h + bloqueMarkdown(l.slice(1).join("\n")) : h;
+  }
+  l = l.map((x) => x.replace(/^#{1,4}\s+/, ""));
+  const e = (x) => enLinea(x, v);
+  if (l.every((x) => /^\s*[-*•] /.test(x))) return "<ul>" + l.map((x) => `<li>${e(x.replace(/^\s*[-*•] /, ""))}</li>`).join("") + "</ul>";
+  if (l.every((x) => /^\s*\d+[.)] /.test(x))) return "<ol>" + l.map((x) => `<li>${e(x.replace(/^\s*\d+[.)] /, ""))}</li>`).join("") + "</ol>";
+  return `<p>${l.map(e).join("<br>")}</p>`;
 }
 const markdown = (t) => t.trim().split(/\n\s*\n/).map((b) => `<div>${bloqueMarkdown(b)}</div>`).join("");
 function poner(id, texto) {  // escribe solo si cambia: menos trabajo de DOM y de estilos
@@ -63,10 +90,20 @@ function avisar(texto, tipo = "") {
   a.className = `aviso ${tipo}`;
   a.hidden = !texto;
 }
+// El logo lleva a la portada sin borrar la conversación; al preguntar (o con «Volver») se regresa a ella.
+let verPortada = false;
+function irA(portada) {
+  verPortada = portada;
+  ponerModo(mensajes.size && !portada ? "conversacion" : "portada", true);
+  (portada ? principal : null)?.scrollTo({ top: 0 });
+  if (!portada) { seguirAlFinal = true; refrescarPronto(); }
+}
+document.querySelector(".marca").addEventListener("click", (e) => { e.preventDefault(); irA(true); });
+$("volverChat").addEventListener("click", () => irA(false));
 let seguirAlFinal = false;   // tras una acción del alumno, la conversación baja hasta lo nuevo
 async function enviar(peticion) {
   avisar("");
-  try { await peticion(); seguirAlFinal = true; refrescarPronto(); return true; }
+  try { await peticion(); seguirAlFinal = true; verPortada = false; refrescarPronto(); return true; }
   catch (e) {
     if (e instanceof TypeError) avisar("No se ha podido enviar: el servidor de ARCO.AI no responde. Comprueba que sigue en marcha.", "fallo");
     else avisar(e.message, e.motivo === "enfriando" ? "calor" : "");
@@ -224,7 +261,7 @@ function pintarIA(nodo, m, forzar = false) {
   const li = nodo.ia;
   const repaso = esRepaso(nodo.pregunta);
   const velado = repaso && !desvelados.has(m.id) && m.estado !== "error" && m.estado !== "enfriando";
-  li.className = `msg ia ${m.estado}${repaso ? " de-repaso" : ""}${m.modo === "sin_apuntes" ? " sin-apuntes" : ""}${desvelados.has(m.id) ? " desvelado" : ""}`;
+  li.className = `msg ia ${m.estado}${repaso ? " de-repaso" : ""}${m.modo === "sin_apuntes" ? " sin-apuntes" : ""}${m.modo === "verificado" ? " verificado" : ""}${desvelados.has(m.id) ? " desvelado" : ""}`;
   if (repaso) li.style.setProperty("--color-tema", (TEMAS[nodo.pregunta.tema] || {}).color || "");
   li.setAttribute("aria-busy", PENDIENTE.has(m.estado));
   actualizarEtiqueta(nodo, m);
@@ -365,7 +402,8 @@ function aplicarMensajes(f) {
     if (m.rol === "alumno") { nodo.pregunta = m; pintarAlumno(nodo, m); }
   }
   for (const m of f.mensajes) if (m.rol === "ia") pintarIA(nodos.get(m.id), m);
-  ponerModo(mensajes.size ? "conversacion" : "portada", !primeraCarga);
+  $("volverChat").hidden = !mensajes.size;
+  ponerModo(mensajes.size && !verPortada ? "conversacion" : "portada", !primeraCarga);
   if (f.mensajes.length && (alFinal || primeraCarga || seguirAlFinal)) {
     // la página entera (pantallas estrechas) no debe bajar hasta la instrumentación
     if (d === principal) d.scrollTop = d.scrollHeight;
