@@ -42,7 +42,9 @@ def test_led_en_test_solo_con_respuesta_incorrecta(navegador, tmp_path):
             if i == 0:
                 pulsar(mantener=True)
                 sync_api.expect(pagina.locator("#progresoTitulo")).to_have_text("Pregunta 2 de 6")
-        pagina.wait_for_timeout(1600)
+        pagina.wait_for_timeout(1700)
+        assert led()
+        pagina.wait_for_timeout(1400)
         assert not led()
         repetida = pagina.request.post(f"{url}/api/tests/{intento}/responder", headers=cabeceras,
                                       data={"pregunta": pid, "elegida": elegida})

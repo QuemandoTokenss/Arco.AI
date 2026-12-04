@@ -17,7 +17,7 @@ from .estado import ColaLlena, EquipoCaliente, ProcesoIADetenido, TelemetriaBloq
 from .hardware import ANTIRREBOTE_PULSADOR, MANTENER_PULSADOR
 
 MUESTREO_PULSADOR = 0.01
-AVISO_TEST_S = 1.5
+AVISO_TEST_S = 3.0
 
 
 def lanzar_repaso(estado, cola_preguntas, preguntas, origen, tema=None, usuario=None):
