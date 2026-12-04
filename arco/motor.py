@@ -48,16 +48,7 @@ LARGA = "Explícalo paso a paso, con el ejemplo numérico de los apuntes si lo h
 SALUDO_DEMO = "¡Hola! Soy ARCO.AI. Prueba «¿Qué dice la ley de Amdahl?» o «¿Qué es la TLB?»."
 
 
-def construir_mensajes(pregunta, fragmentos, detalle=False, historial=(), calculo=None):
-    if calculo:
-        return [
-            {"role": "system", "content": (
-                "Eres el tutor de Arquitectura de Computadores. La aplicación ya muestra el cálculo. "
-                "Explica su significado en una frase breve en español, sin cifras ni fórmulas. "
-                "Termina con un punto."
-            )},
-            {"role": "user", "content": f"PREGUNTA: {pregunta}\n\nCÁLCULO COMPROBADO: {calculo}"},
-        ]
+def construir_mensajes(pregunta, fragmentos, detalle=False, historial=()):
     if not fragmentos:
         return [
             {"role": "system", "content": (
@@ -196,7 +187,7 @@ class MotorOllama:
             conexion.close()
             raise
 
-    def generar(self, pregunta, fragmentos, detalle=False, historial=(), calculo=None):
+    def generar(self, pregunta, fragmentos, detalle=False, historial=()):
         """Prepara la petición (y anula una cancelación anterior). Devuelve el generador de trozos."""
         with self._cerrojo:
             self._cancelada = False
@@ -204,23 +195,21 @@ class MotorOllama:
         num_predict = self.tokens_ampliada if detalle else self.max_tokens
         if not fragmentos and not historial and es_saludo(pregunta):
             num_predict = min(num_predict, 96)
-        if calculo:
-            num_predict = min(num_predict, 64)
         cuerpo = {
             "model": self.modelo,
-            "messages": construir_mensajes(pregunta, fragmentos, detalle, historial, calculo),
+            "messages": construir_mensajes(pregunta, fragmentos, detalle, historial),
             "stream": True,
             "think": self.pensar,
             "keep_alive": self.keep_alive,
             "options": {"temperature": 0.3, "num_ctx": self.contexto, "num_thread": self.hilos,
                         "num_predict": num_predict},
         }
-        return self._respuesta(cuerpo, continuar=not calculo)
+        return self._respuesta(cuerpo)
 
-    def _respuesta(self, cuerpo, *, continuar):
+    def _respuesta(self, cuerpo):
         prefijo = []
         final = yield from self._trozos(cuerpo, prefijo)
-        if (continuar and self.tokens_continuacion and self.modo == "ollama" and prefijo
+        if (self.tokens_continuacion and self.modo == "ollama" and prefijo
                 and final.get("done_reason") == "length"):
             # El último mensaje de asistente es un prefijo de generación para Ollama.
             continuacion = dict(cuerpo, messages=[
@@ -329,7 +318,7 @@ class MotorSimulado:
     def cancelar(self):
         self._cancelada.set()
 
-    def generar(self, pregunta, fragmentos, detalle=False, historial=(), calculo=None):
+    def generar(self, pregunta, fragmentos, detalle=False, historial=()):
         self._cancelada.clear()
         return self._trozos(pregunta, fragmentos, detalle)
 

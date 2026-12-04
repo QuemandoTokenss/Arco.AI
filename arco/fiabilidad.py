@@ -67,12 +67,20 @@ def calculo_comprobado(pregunta, fragmentos):
     return None
 
 
-def regla_tlb_comprobada(pregunta, fragmentos):
-    """Aclara el ejemplo de dos accesos cuando el usuario pregunta por ese recuento."""
-    if not any(f.tema == "memoria_virtual" and f.titulo == "TLB" for f in fragmentos):
-        return None
+def regla_comprobada(pregunta, fragmentos):
+    """Resuelve comparaciones concretas cuya regla está explícita en los apuntes."""
     texto = normalizar(pregunta)
-    if not ("tlb" in texto and "dram" in texto
+    titulos = {f.titulo for f in fragmentos}
+    if ("Políticas de escritura" in titulos and all(re.search(rf"\b{nombre}\b", texto) for nombre in ("wthru", "wback"))
+            and re.search(r"\b(?:diferencia|compara|comparar|frente a|vs|ventaja)\b", texto)):
+        return (
+            "**Regla comprobada: la diferencia es cuándo se actualiza el nivel inferior.**\n\n"
+            "En un acierto, **write-through** envía la escritura a la caché y al nivel inferior. "
+            "**Write-back** actualiza la copia en caché y marca la línea como sucia (D = 1). "
+            "Si esa línea sale, se escribe su contenido en el nivel inferior. "
+            "Varias escrituras en la misma línea pueden así convertirse en una sola actualización hacia abajo."
+        )
+    if not ("TLB" in titulos and "tlb" in texto and "dram" in texto
             and re.search(r"\b(?:dos|2)\s+(?:lecturas?|accesos?)\b", texto)):
         return None
     return (
