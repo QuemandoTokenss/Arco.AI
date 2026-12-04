@@ -17,6 +17,7 @@ from .estado import ColaLlena, EquipoCaliente, ProcesoIADetenido, TelemetriaBloq
 from .hardware import ANTIRREBOTE_PULSADOR, MANTENER_PULSADOR
 
 MUESTREO_PULSADOR = 0.01
+AVISO_TEST_S = 1.5
 
 
 def lanzar_repaso(estado, cola_preguntas, preguntas, origen, tema=None, usuario=None):
@@ -95,11 +96,20 @@ def hilo_respuestas(cola_respuestas, estado, led, registro=None, sentinel=None, 
             led_extra.on() if encender else led_extra.off()
         estado.poner_led(bool(led.is_lit))
 
+    tutor_encendido = False
+    aviso_hasta = None
     while True:
+        restante = None if aviso_hasta is None else aviso_hasta - monotonic()
+        if restante is not None and restante <= 0:
+            aviso_hasta = restante = None
+            led_a(tutor_encendido)
+        espera = 1 if sentinel is not None else None
+        if restante is not None:
+            espera = restante if espera is None else min(espera, restante)
         try:
-            mensaje = cola_respuestas.get(timeout=1 if sentinel is not None else None)
+            mensaje = cola_respuestas.get(timeout=espera)
         except queue.Empty:
-            if not wait([sentinel], timeout=0) or parar.is_set():
+            if sentinel is None or not wait([sentinel], timeout=0) or parar.is_set():
                 continue
             afectados = estado.perder_proceso_ia()
             led_a(False)
@@ -113,11 +123,15 @@ def hilo_respuestas(cola_respuestas, estado, led, registro=None, sentinel=None, 
             led_a(False)
             break
         tipo, pid, dato = mensaje
-        if tipo == "motor":
+        if tipo == "test_incorrecto":
+            aviso_hasta = monotonic() + AVISO_TEST_S
+            led_a(True)
+        elif tipo == "motor":
             estado.poner_motor(dato)
         elif tipo == "termica":
             estado.poner_termica(dato)
         elif tipo == "empieza":
+            tutor_encendido = True
             led_a(True)
             estado.empezar(pid, dato)
         elif tipo == "trozo":
@@ -127,7 +141,9 @@ def hilo_respuestas(cola_respuestas, estado, led, registro=None, sentinel=None, 
                                      error=dato if tipo == "error" else None,
                                      enfriando=dato if tipo == "enfriando" else None)
             if not quedan:
-                led_a(False)
+                tutor_encendido = False
+                if aviso_hasta is None:
+                    led_a(False)
             if registro is not None:
                 resumen = estado.resumen(pid)
                 if resumen:

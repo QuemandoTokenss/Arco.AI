@@ -151,7 +151,7 @@ def _validar(datos, registro):
     return (nombre, clave), None
 
 
-def instalar(app, ruta_db, ruta_secreto=None):
+def instalar(app, ruta_db, ruta_secreto=None, al_inhabilitar=None):
     """Configura la sesión y añade las rutas /api/auth/* y la protección de todas las demás."""
     ruta_secreto = ruta_secreto or os.environ.get("ARCO_SECRETO_RUTA") or Path(ruta_db).parent / "secreto_sesiones"
     app.secret_key = clave_secreta(ruta_secreto)
@@ -164,21 +164,30 @@ def instalar(app, ruta_db, ruta_secreto=None):
     # cambia sesion_gen, y al hacerlo borra la entrada; aun así cada entrada caduca a los 30 s.
     validas, validas_lock = {}, threading.Lock()
 
+    def invalidar(uid):
+        with validas_lock:
+            validas.pop(uid, None)
+        if al_inhabilitar is not None:
+            al_inhabilitar(uid)
+
     def usuario_de(uid, gen):
         ahora = time.monotonic()
         with validas_lock:
             v = validas.get(uid)
         if v and v[0] == gen and ahora - v[2] < 30:
-            return {"id": uid, "nombre": v[1]}
+            return dict(v[1])
         with closing(bd.conectar(ruta_db, solo_lectura=True)) as con:
-            fila = con.execute("SELECT id, nombre, sesion_gen FROM usuarios WHERE id = ?", (uid,)).fetchone()
+            fila = con.execute("SELECT id, nombre, sesion_gen, administrador, cambio_clave FROM usuarios "
+                               "WHERE id = ? AND desactivado = 0", (uid,)).fetchone()
         if not fila or fila["sesion_gen"] != gen:
             return None
         with validas_lock:
             if len(validas) > 1000:
                 validas.clear()
-            validas[uid] = (gen, fila["nombre"], ahora)
-        return {"id": fila["id"], "nombre": fila["nombre"]}
+            usuario = {"id": uid, "nombre": fila["nombre"], "administrador": bool(fila["administrador"]),
+                       "cambio_clave": bool(fila["cambio_clave"])}
+            validas[uid] = (gen, usuario, ahora)
+        return dict(usuario)
 
     por_nombre = Limitador(FALLOS_POR_NOMBRE, VENTANA)
     global_ = Limitador(FALLOS_GLOBALES, VENTANA)
@@ -189,11 +198,11 @@ def instalar(app, ruta_db, ruta_secreto=None):
             session["csrf"] = secrets.token_urlsafe(32)
         return session["csrf"]
 
-    def abrir_sesion(usuario_id, nombre, gen):
+    def abrir_sesion(usuario_id, nombre, gen, administrador=False):
         session.clear()                       # nada de la sesión anterior sobrevive (fijación de sesión)
         session.permanent = True
         session.update(uid=usuario_id, gen=gen, csrf=secrets.token_urlsafe(32))
-        return jsonify(usuario=nombre, csrf=session["csrf"])
+        return jsonify(usuario=nombre, csrf=session["csrf"], administrador=bool(administrador))
 
     @app.before_request
     def proteger():
@@ -221,7 +230,9 @@ def instalar(app, ruta_db, ruta_secreto=None):
 
     @app.get("/api/auth/yo")
     def yo():
-        return jsonify(usuario=g.usuario["nombre"] if g.usuario else None, csrf=token_csrf())
+        return jsonify(usuario=g.usuario["nombre"] if g.usuario else None, csrf=token_csrf(),
+                       administrador=bool(g.usuario and g.usuario["administrador"]),
+                       cambio_clave=bool(g.usuario and g.usuario["cambio_clave"]))
 
     @app.post("/api/auth/registro")
     def registrar():
@@ -231,6 +242,8 @@ def instalar(app, ruta_db, ruta_secreto=None):
         if registros.espera("todos"):
             return jsonify(error="Se han creado muchas cuentas en la última hora. Inténtalo más tarde."), 429
         nombre, clave = validos
+        if nombre.lower() == "admin":
+            return jsonify(error="Ese nombre está reservado."), 409
         with closing(bd.conectar(ruta_db, solo_lectura=True)) as con:
             if con.execute("SELECT 1 FROM usuarios WHERE nombre = ?", (nombre,)).fetchone():
                 return jsonify(error="Ese nombre de usuario ya existe."), 409
@@ -240,9 +253,7 @@ def instalar(app, ruta_db, ruta_secreto=None):
             return jsonify(error="El servidor está ocupado. Inténtalo en unos segundos."), 503
         try:
             with closing(bd.conectar(ruta_db)) as con, con:
-                cur = con.execute("INSERT INTO usuarios (nombre, hash, creado, ultimo_acceso) VALUES (?, ?, ?, ?)",
-                                  (nombre, hash_nuevo, time.time(), time.time()))
-                usuario_id = cur.lastrowid
+                usuario_id = bd.crear_usuario(con, nombre, hash_nuevo, time.time())
         except sqlite3.IntegrityError:          # dos registros simultáneos con el mismo nombre
             return jsonify(error="Ese nombre de usuario ya existe."), 409
         registros.anotar("todos")
@@ -260,7 +271,8 @@ def instalar(app, ruta_db, ruta_secreto=None):
             return jsonify(error=f"Demasiados intentos fallidos. Espera {max(1, round(espera / 60))} min y vuelve a probar.",
                            motivo="bloqueado", espera_s=espera), 429
         with closing(bd.conectar(ruta_db, solo_lectura=True)) as con:
-            fila = con.execute("SELECT id, nombre, hash, sesion_gen FROM usuarios WHERE nombre = ?", (nombre,)).fetchone()
+            fila = con.execute("SELECT id, nombre, hash, sesion_gen, administrador FROM usuarios "
+                               "WHERE nombre = ? AND desactivado = 0", (nombre,)).fetchone()
         try:
             correcta = comprobar_hash(fila["hash"] if fila else hash_ficticio(), clave) and fila is not None
         except Ocupado:
@@ -272,16 +284,51 @@ def instalar(app, ruta_db, ruta_secreto=None):
         por_nombre.olvidar(clave_limite)
         with closing(bd.conectar(ruta_db)) as con, con:
             con.execute("UPDATE usuarios SET ultimo_acceso = ? WHERE id = ?", (time.time(), fila["id"]))
-        return abrir_sesion(fila["id"], fila["nombre"], fila["sesion_gen"])
+        return abrir_sesion(fila["id"], fila["nombre"], fila["sesion_gen"], fila["administrador"])
 
     @app.post("/api/auth/salir")
     def salir():
         if g.usuario:
             with closing(bd.conectar(ruta_db)) as con, con:
                 con.execute("UPDATE usuarios SET sesion_gen = sesion_gen + 1 WHERE id = ?", (g.usuario["id"],))
-            with validas_lock:
-                validas.pop(g.usuario["id"], None)
+            invalidar(g.usuario["id"])
         session.clear()
         return jsonify(ok=True, csrf=token_csrf())
 
-    return {"por_nombre": por_nombre, "global": global_, "registros": registros}
+    @app.post("/api/auth/eliminar")
+    def eliminar():
+        if not g.usuario or g.usuario["administrador"]:
+            return jsonify(error="Esta cuenta no se puede eliminar aquí."), 403
+        datos = request.get_json(silent=True) or {}
+        if not isinstance(datos, dict) or datos.get("confirmar") != g.usuario["nombre"]:
+            return jsonify(error="Escribe el nombre de tu cuenta para confirmar."), 400
+        uid = g.usuario["id"]
+        error = validar_clave(uid, datos.get("contrasena"))
+        if error is not None:
+            return error
+        with closing(bd.conectar(ruta_db)) as con, con:
+            bd.borrar_usuario(con, uid)
+        invalidar(uid)
+        session.clear()
+        return jsonify(ok=True)
+
+    def validar_clave(uid, clave):
+        if not isinstance(clave, str) or not 1 <= len(clave) <= MAX_CLAVE:
+            return jsonify(error="Introduce la contraseña actual."), 400
+        etiqueta = f"verificar:{uid}"
+        if por_nombre.espera(etiqueta):
+            return jsonify(error="Demasiados intentos. Espera antes de volver a probar."), 429
+        with closing(bd.conectar(ruta_db, solo_lectura=True)) as con:
+            fila = con.execute("SELECT hash FROM usuarios WHERE id = ? AND desactivado = 0", (uid,)).fetchone()
+        try:
+            correcta = fila and comprobar_hash(fila["hash"], clave)
+        except Ocupado:
+            return jsonify(error="Servidor ocupado. Vuelve a intentarlo."), 503
+        if not correcta:
+            por_nombre.anotar(etiqueta)
+            return jsonify(error="Contraseña incorrecta."), 403
+        por_nombre.olvidar(etiqueta)
+        return None
+
+    return {"por_nombre": por_nombre, "global": global_, "registros": registros,
+            "invalidar": invalidar, "validar_clave": validar_clave, "abrir_sesion": abrir_sesion}

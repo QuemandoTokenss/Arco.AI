@@ -8,6 +8,7 @@
   <title>ARCO.AI · Arquitectura de Computadores</title>
   <link rel="icon" href="/static/simbolo.svg" type="image/svg+xml">
   <link rel="stylesheet" href="/static/estilo.css">
+  <link rel="stylesheet" href="/static/admin.css">
 </head>
 <body>
   <a class="saltar" href="#pregunta">Ir a escribir una pregunta</a>
@@ -46,6 +47,7 @@
         <button type="button" role="menuitem" class="solo-estrecho" data-pulsa="abrirLab">Laboratorio</button>
         <button type="button" role="menuitem" class="solo-estrecho" data-pulsa="abrirHistorial">Historial</button>
         <button type="button" role="menuitem" class="solo-estrecho" data-pulsa="pausarMovimiento">Pausar o reanudar la animación</button>
+        <button type="button" role="menuitem" id="menuEliminarCuenta">Eliminar mi cuenta</button>
         <button type="button" role="menuitem" id="menuSalir" class="salir">Cerrar sesión</button>
       </div>
     </div>
@@ -383,6 +385,20 @@
       <button type="button" class="boton-linea" id="masConversaciones" hidden>Cargar conversaciones anteriores</button>
     </section>
     <div id="historial"></div>
+  </dialog>
+
+  <dialog class="ventana" id="dialogoEliminarCuenta" aria-labelledby="eliminarCuentaTitulo">
+    <h2 id="eliminarCuentaTitulo">Eliminar mi cuenta</h2>
+    <p>Se borrarán tu cuenta, tus conversaciones y tu progreso. Esta acción es permanente.</p>
+    <form class="admin-form" id="eliminarCuentaForm">
+      <label>Escribe el nombre de tu cuenta <input name="confirmar" required autocomplete="off"></label>
+      <label>Contraseña actual <input name="contrasena" type="password" required autocomplete="current-password"></label>
+      <p id="eliminarCuentaError" role="alert"></p>
+      <div class="admin-barra">
+        <button type="button" class="boton-linea" id="cancelarEliminarCuenta">Cancelar</button>
+        <button type="submit" class="boton">Eliminar mi cuenta</button>
+      </div>
+    </form>
   </dialog>
 
   <template id="plantillaRespuesta">

@@ -33,9 +33,13 @@ def calculo_comprobado(pregunta, fragmentos):
     titulos = {f.titulo for f in fragmentos}
     texto = normalizar(pregunta)
     cantidad = len(NUMERO.findall(texto))
-    if "Ley de Amdahl" in titulos and cantidad == 2:
-        porcentaje = re.search(VALOR + r"\s*%\s+(?:del\s+tiempo|de\s+su\s+tiempo)", texto)
+    if titulos & {"Ley de Amdahl", "Amdahl aplicado al paralelismo"} and cantidad == 2:
+        porcentaje = re.search(
+            VALOR + r"\s*%\s+(?:del\s+(?:tiempo|programa)\b|de\s+(?:su\s+tiempo|un\s+programa)\b)", texto,
+        )
         factor = re.search(VALOR + r"(?:\s+veces\b|\s*×)", texto)
+        if factor is None:
+            factor = re.search(r"\bfactor\s+(?:de\s+)?" + VALOR + r"\b", texto)
         if porcentaje and factor and not re.search(r"\bno\s+$", texto[:factor.start()]):
             f, s = _decimal(porcentaje) / 100, _decimal(factor)
             if 0 <= f <= 1 and s >= 1:

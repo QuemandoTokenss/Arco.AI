@@ -75,15 +75,20 @@ def hilo_registro(cola, ruta=RUTA, sesion=None, periodo=PERIODO, estado_registro
             ahora = time.time()
             if tipo == "respuesta":
                 medidas = dato.get("medidas") or {}
-                con.execute(
+                uid = dato.get("usuario")
+                escritura = con.execute(
                     "INSERT INTO respuestas (momento, sesion, origen, tema, pregunta, estado, modo, fuentes, espera_s,"
                     " total_s, tokens, tokens_s, limite, sin_fuente, error, usuario_id, texto)"
-                    " VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                    " SELECT ?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,? "
+                    "WHERE ? IS NULL OR EXISTS (SELECT 1 FROM usuarios WHERE id = ?)",
                     (ahora, sesion, dato.get("origen"), dato.get("tema"), dato.get("pregunta"), dato.get("estado"),
                      dato.get("modo"), json.dumps([f["titulo"] for f in dato.get("fuentes", [])], ensure_ascii=False),
                      dato.get("espera_s"), dato.get("total_s"), medidas.get("tokens"), medidas.get("tokens_por_segundo"),
                      int(bool(medidas.get("limite"))), json.dumps(medidas.get("sin_fuente") or [], ensure_ascii=False),
-                     dato.get("error"), dato.get("usuario"), (dato.get("texto") or "")[:8000]))
+                     dato.get("error"), uid, (dato.get("texto") or "")[:8000], uid, uid))
+                if not escritura.rowcount:
+                    con.rollback()
+                    continue
             elif tipo == "pulsacion":
                 con.execute("INSERT INTO eventos VALUES (?,?,?,?)",
                             (ahora, sesion, "pulsacion", "aceptada" if dato else "ignorada"))
@@ -94,6 +99,7 @@ def hilo_registro(cola, ruta=RUTA, sesion=None, periodo=PERIODO, estado_registro
             con.commit()
             info["escrituras"] = info.get("escrituras", 0) + 1
         except sqlite3.Error as error:          # disco lleno, base de datos bloqueada...
+            con.rollback()
             info.update(activo=False, motivo=str(error))
     if con is not None:
         con.close()

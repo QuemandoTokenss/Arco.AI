@@ -115,8 +115,34 @@ ALTER TABLE respuestas ADD COLUMN usuario_id INTEGER REFERENCES usuarios(id) ON 
 ALTER TABLE respuestas ADD COLUMN texto TEXT;
 CREATE INDEX respuestas_usuario ON respuestas(usuario_id, id);
 """,
+    3: """
+ALTER TABLE usuarios ADD COLUMN administrador INTEGER NOT NULL DEFAULT 0 CHECK (administrador IN (0,1));
+ALTER TABLE usuarios ADD COLUMN cambio_clave INTEGER NOT NULL DEFAULT 0 CHECK (cambio_clave IN (0,1));
+ALTER TABLE usuarios ADD COLUMN desactivado INTEGER NOT NULL DEFAULT 0 CHECK (desactivado IN (0,1));
+CREATE TABLE secuencia_usuario (unica INTEGER PRIMARY KEY CHECK (unica = 1), ultimo INTEGER NOT NULL);
+INSERT INTO secuencia_usuario VALUES (1, (SELECT COALESCE(MAX(id), 0) FROM usuarios));
+""",
 }
 VERSION_ESQUEMA = max(MIGRACIONES)
+
+
+def crear_usuario(con, nombre, hash_clave, ahora, *, administrador=False, cambio_clave=False):
+    """Reserva identificadores que no se reutilizan después de eliminar cuentas."""
+    uid = con.execute(
+        "UPDATE secuencia_usuario SET ultimo = max(ultimo, (SELECT COALESCE(MAX(id), 0) FROM usuarios)) + 1 "
+        "WHERE unica = 1 RETURNING ultimo"
+    ).fetchone()[0]
+    con.execute(
+        "INSERT INTO usuarios (id, nombre, hash, creado, ultimo_acceso, administrador, cambio_clave) "
+        "VALUES (?, ?, ?, ?, ?, ?, ?)",
+        (uid, nombre, hash_clave, ahora, ahora, administrador, cambio_clave),
+    )
+    return uid
+
+
+def borrar_usuario(con, uid):
+    con.execute("DELETE FROM respuestas WHERE usuario_id = ?", (uid,))
+    con.execute("DELETE FROM usuarios WHERE id = ?", (uid,))
 
 
 def conectar(ruta, solo_lectura=False):

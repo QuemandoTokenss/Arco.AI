@@ -48,7 +48,10 @@ def comprobar_cierre(proc, hijos, limite=10):
     assert proc.returncode == 0, salida
     assert "Cierre: hilos terminados" in salida and "LED apagado" in salida, salida
     for h in hijos:
-        assert not h.is_running() or h.status() == psutil.STATUS_ZOMBIE, f"queda vivo {h.pid}"
+        try:
+            assert not h.is_running() or h.status() == psutil.STATUS_ZOMBIE, f"queda vivo {h.pid}"
+        except psutil.NoSuchProcess:
+            pass  # El proceso puede desaparecer entre is_running() y status().
     return salida
 
 
@@ -126,8 +129,10 @@ def test_caida_de_p2_libera_la_cola_y_rechaza_nuevas_preguntas():
     try:
         with abrir(peticion, timeout=5) as r:
             assert r.status == 200
-        for h in hijos:
-            h.kill()
+        with abrir("/api/metricas", timeout=2) as r:
+            procesos = json.load(r)["procesos"]
+        pid_ia, = next(proceso["pids"] for proceso in procesos if proceso["id"] == "ia")
+        psutil.Process(pid_ia).kill()
         limite = time.monotonic() + 6
         while time.monotonic() < limite:
             with abrir("/api/estado", timeout=2) as r:

@@ -222,6 +222,71 @@ def test_pulsador_simulado(pagina):
     assert "Pulsador de la placa" in pg.locator(".msg.alumno.repaso").last.inner_text()
 
 
+def test_diagnostico_simulado_respeta_cuentas(navegador, tmp_path):
+    proc, url = arrancar(5191, "simulado", ARCO_SEGUNDO_MODULO="1", ARCO_DB=str(tmp_path / "pulsadores.db"))
+    paginas = []
+    try:
+        for modulo, nombre in ((1, "alumno_uno"), (2, "alumno_dos")):
+            pagina = abrir(navegador, url, ancho=390, alto=844, usuario=nombre)
+            paginas.append(pagina)
+            pagina.locator("#abrirCentro").click()
+            pagina.get_by_role("button", name="Probar pulsadores").click()
+            panel = pagina.get_by_role("dialog", name="Prueba de pulsadores")
+            panel.get_by_role("button", name=f"Simular pulsador {modulo}").click()
+            sync_api.expect(panel.locator(f'[data-modulo="{modulo}"] .cuenta-pulsador')).to_have_text(
+                "1 detectadas · 1 enviadas al tutor"
+            )
+            elemento = panel.locator("#eventosPulsador li")
+            sync_api.expect(elemento).to_have_text(f"#{modulo} · Módulo {modulo} · repaso enviado")
+            pagina.keyboard.press("Escape")
+            esperar_respuesta(pagina, 1)
+            sync_api.expect(pagina.locator(".msg.ia")).to_have_count(1)
+            assert pagina.errores == []
+        assert paginas[0].request.get(url + "/api/estado").json()["ids"] == [1]
+        assert paginas[1].request.get(url + "/api/estado").json()["ids"] == [2]
+    finally:
+        for pagina in paginas:
+            pagina.close()
+        parar(proc)
+
+
+def test_pulsador_navega_y_responde_en_el_test(navegador, tmp_path):
+    proc, url = arrancar(5192, "simulado", ARCO_DB=str(tmp_path / "test-pulsador.db"))
+    pg = None
+    try:
+        pg = abrir(navegador, url, usuario="pulsador_test")
+        pg.click("#abrirProgreso")
+        pg.click("[data-test=memoria_cache]")
+        sync_api.expect(pg.locator("[data-control-estado]")).to_have_text("Pulsador listo.")
+        csrf = pg.request.get(url + "/api/auth/yo").json()["csrf"]
+
+        def pulsar(mantener=False):
+            respuesta = pg.request.post(url + "/api/simular-pulsador",
+                                        data={"mantener": mantener}, headers={"X-CSRF-Token": csrf})
+            assert respuesta.ok
+
+        sync_api.expect(pg.locator(".test-opcion.en-foco b")).to_have_text("A")
+        for letra in ("B", "C"):
+            pulsar()
+            sync_api.expect(pg.locator(".test-opcion.en-foco b")).to_have_text(letra)
+        assert pg.request.get(url + "/api/progreso").json()["respondidas"] == 0
+        pulsar(mantener=True)
+        sync_api.expect(pg.locator(".test-correccion.bien, .test-correccion.mal")).to_be_visible()
+        assert pg.request.get(url + "/api/progreso").json()["respondidas"] == 1
+        assert pg.request.get(url + "/api/estado").json()["mensajes"] == []
+        pulsar(mantener=True)
+        sync_api.expect(pg.locator("#progresoTitulo")).to_have_text("Pregunta 2 de 6")
+        sync_api.expect(pg.locator(".test-opcion.en-foco b")).to_have_text("A")
+        pg.click("[data-salir]")
+        pulsar()
+        esperar_respuesta(pg, 1)
+        assert pg.errores == []
+    finally:
+        if pg is not None:
+            pg.close()
+        parar(proc)
+
+
 def test_cajon_de_apuntes_y_teclado(pagina):
     pg = pagina
     boton = pg.locator(".msg.ia .fuentes button:visible").first

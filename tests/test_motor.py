@@ -6,6 +6,7 @@ from http.server import ThreadingHTTPServer
 import pytest
 
 from arco.biblioteca import Biblioteca
+from arco.fiabilidad import calculo_comprobado
 from arco.motor import Cancelada, FiltroPensamiento, MotorOllama, MotorSimulado, construir_mensajes, crear_motor
 
 from bateria import BATERIA
@@ -14,6 +15,12 @@ from conftest import APUNTES, _OllamaFalso
 
 def fragmentos(pregunta="qué es la caché"):
     return Biblioteca(APUNTES).buscar(pregunta)
+
+
+@pytest.mark.parametrize("instruccion", ["", " Responde en una frase y con el cálculo."])
+def test_amdahl_verifica_una_fraccion_del_programa_y_un_factor_explicito(instruccion):
+    pregunta = "Según Amdahl, si acelero el 80 % de un programa por un factor 4, ¿cuál es la aceleración total?" + instruccion
+    assert "2,5×" in calculo_comprobado(pregunta, fragmentos(pregunta))
 
 
 def test_ollama_streaming_quita_el_pensamiento_y_mide(ollama_falso):

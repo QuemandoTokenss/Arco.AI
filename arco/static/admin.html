@@ -1,0 +1,60 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Administración · ARCO.AI</title>
+  <link rel="icon" href="/static/simbolo.svg">
+  <link rel="stylesheet" href="/static/estilo.css">
+  <link rel="stylesheet" href="/static/admin.css">
+  <script defer src="/static/admin.js"></script>
+</head>
+<body>
+  <main class="admin">
+    <header class="admin-cabecera">
+      <div><p class="prog-antetitulo">ARCO.AI</p><h1>Administración de la Raspberry</h1></div>
+      <button class="boton-linea" id="adminSalir" type="button">Cerrar sesión</button>
+    </header>
+    <p id="adminEstado" role="status" aria-live="polite"></p>
+    <section class="admin-tarjeta" id="adminSeguridad" hidden>
+      <h2>Cambiar contraseña</h2>
+      <form class="admin-form" id="adminClave">
+        <label>Contraseña actual<input name="actual" type="password" autocomplete="current-password" required></label>
+        <label>Contraseña nueva<input name="nueva" type="password" autocomplete="new-password" minlength="12" required></label>
+        <button class="boton" type="submit">Guardar contraseña</button>
+      </form>
+    </section>
+    <div id="adminPanel" hidden>
+      <section class="admin-tarjeta" aria-labelledby="adminRaspberryTitulo">
+        <div class="admin-cabecera">
+          <h2 id="adminRaspberryTitulo">Estado de la placa</h2>
+          <button class="boton-linea" id="adminActualizar" type="button">Actualizar</button>
+        </div>
+        <dl id="adminMetricas" class="admin-metricas"></dl>
+      </section>
+      <section class="admin-tarjeta" aria-labelledby="adminUsuariosTitulo">
+        <h2 id="adminUsuariosTitulo">Cuentas</h2>
+        <form class="admin-barra" id="adminBuscar">
+          <label>Buscar por nombre<input id="adminConsulta" type="search" maxlength="32"></label>
+          <button class="boton-linea" type="submit">Buscar</button>
+        </form>
+        <ul class="admin-lista" id="adminUsuarios"></ul>
+        <button class="boton-linea" type="button" id="adminMas" hidden>Ver más cuentas</button>
+      </section>
+      <button class="boton-linea" id="adminEditarClave" type="button">Cambiar mi contraseña</button>
+    </div>
+  </main>
+  <dialog class="ventana" id="adminAccion" aria-labelledby="adminAccionTitulo">
+    <h2 id="adminAccionTitulo"></h2>
+    <p id="adminAccionNota"></p>
+    <form class="admin-form" id="adminAccionForm">
+      <label id="adminAccionEtiqueta"><span id="adminAccionTexto"></span><input id="adminAccionValor" maxlength="32" autocomplete="off"></label>
+      <p id="adminAccionError" role="alert"></p>
+      <div class="admin-barra">
+        <button class="boton-linea" id="adminAccionCancelar" type="button">Cancelar</button>
+        <button class="boton" id="adminAccionEnviar" type="submit"></button>
+      </div>
+    </form>
+  </dialog>
+</body>
+</html>

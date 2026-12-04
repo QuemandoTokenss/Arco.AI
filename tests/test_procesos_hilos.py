@@ -16,10 +16,15 @@ from arco.termica import ALERTA_FIRMWARE, SIN_SENSOR, ProteccionTermica, leer_te
 from conftest import APUNTES
 
 
+# Estos dobles usan funciones locales que no se pueden serializar.
+contexto_ia = mp.get_context("fork") if "fork" in mp.get_all_start_methods() else None
+pytestmark = pytest.mark.skipif(contexto_ia is None, reason="Los dobles de proceso necesitan fork")
+
+
 class TermicaFija:
     """Sensor simulado que se puede cambiar desde la prueba (sin archivos)."""
     def __init__(self, valor):
-        self.valor = mp.Value("d", valor)
+        self.valor = contexto_ia.Value("d", valor)
 
     def __call__(self):
         return self.valor.value
@@ -55,9 +60,9 @@ def limpiar_procesos():
 
 
 def arrancar_ia(**extra):
-    preguntas, respuestas, parar = mp.Queue(), mp.Queue(), mp.Event()
-    p = mp.Process(target=proceso_ia, args=(preguntas, respuestas, str(APUNTES), parar),
-                   kwargs=extra)
+    preguntas, respuestas, parar = contexto_ia.Queue(), contexto_ia.Queue(), contexto_ia.Event()
+    p = contexto_ia.Process(target=proceso_ia, args=(preguntas, respuestas, str(APUNTES), parar),
+                           kwargs=extra)
     p.start()
     _procesos.append((p, preguntas, parar))
     return p, preguntas, respuestas, parar
@@ -466,7 +471,7 @@ def test_ollama_sin_texto_es_error_y_puede_reintentar(ollama_falso):
 
 
 def test_cancelar_en_cola_no_llama_a_ollama_y_libera_la_plaza(ollama_falso):
-    cancelacion = Cancelaciones(mp.Array("Q", 3))
+    cancelacion = Cancelaciones(contexto_ia.Array("Q", 3))
     estado = Estado(cancelacion=cancelacion)
     primero = estado.nueva_pregunta("¿Qué es la caché?", "web")
     segundo = estado.nueva_pregunta("¿Qué es la TLB?", "web")

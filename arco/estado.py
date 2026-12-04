@@ -267,6 +267,15 @@ class Estado:
         with self._lock:
             self._activo = (usuario, time.time())
 
+    def olvidar_usuario(self, usuario):
+        with self._lock:
+            if self._activo[0] == usuario:
+                self._activo = (None, 0)
+            if self._control_test is not None and self._control_test[0][0] == usuario:
+                self._control_test = None
+                self._acciones_test.clear()
+                self._cambio()
+
     def poner_usuario_simulacion(self, modulo, usuario):
         with self._lock:
             if usuario is None:

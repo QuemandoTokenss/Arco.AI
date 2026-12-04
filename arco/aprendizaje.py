@@ -123,7 +123,7 @@ def _segundos_estudio(con, usuario_id):
 
 
 # ------------------------------------------------------------------ rutas
-def instalar(app, ruta_db):
+def instalar(app, ruta_db, al_fallar_test=None):
 
     def leer():
         return closing(bd.conectar(ruta_db, solo_lectura=True))
@@ -198,12 +198,20 @@ def instalar(app, ruta_db):
             con.executemany("INSERT INTO intento_preguntas (intento_id, pregunta_id, orden) VALUES (?, ?, ?)",
                             [(intento, c["id"], i) for i, c in enumerate(elegidas)])
             con.commit()
+            filas = con.execute(
+                "SELECT p.id, p.tema_id, p.enunciado, p.dificultad, o.texto "
+                "FROM intento_preguntas ip JOIN preguntas p ON p.id = ip.pregunta_id "
+                "JOIN opciones o ON o.pregunta_id = p.id WHERE ip.intento_id = ? ORDER BY ip.orden, o.posicion",
+                (intento,),
+            ).fetchall()
+            agrupadas = {}
+            for fila in filas:
+                grupo = agrupadas.setdefault(fila["id"], {"p": fila, "opciones": []})
+                grupo["opciones"].append(fila["texto"])
             preguntas = []
-            for c in elegidas:
-                p = con.execute("SELECT id, tema_id, enunciado, dificultad FROM preguntas WHERE id = ?", (c["id"],)).fetchone()
-                opciones = [o["texto"] for o in con.execute(
-                    "SELECT texto FROM opciones WHERE pregunta_id = ? ORDER BY posicion", (c["id"],))]
-                orden = orden_opciones(semilla, c["id"], len(opciones))
+            for grupo in agrupadas.values():
+                p, opciones = grupo["p"], grupo["opciones"]
+                orden = orden_opciones(semilla, p["id"], len(opciones))
                 preguntas.append({"id": p["id"], "tema": p["tema_id"], "enunciado": p["enunciado"],
                                   "dificultad": p["dificultad"], "opciones": [opciones[i] for i in orden]})
         return jsonify(intento=intento, tema=tema, preguntas=preguntas), 201
@@ -247,6 +255,8 @@ def instalar(app, ruta_db):
                 con.execute("UPDATE intentos SET terminado = COALESCE(terminado, ?), aciertos = ? WHERE id = ?",
                             (time.time(), hechas[1], intento))
             con.execute("COMMIT")
+        if not duplicada and not acierto and al_fallar_test is not None:
+            al_fallar_test()
         return jsonify(acierto=bool(acierto), duplicada=duplicada, correcta=orden.index(p["correcta"]),
                        elegida=orden.index(original), explicacion=p["explicacion"], apartado=p["apartado"],
                        tema=p["tema_id"], respondidas=hechas[0], aciertos=hechas[1], total=i["num_preguntas"],

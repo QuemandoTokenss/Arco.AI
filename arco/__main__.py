@@ -3,7 +3,7 @@
   Proceso 1 (este): servidor web Flask
       + hilo del pulsador   (espera el botón -> pregunta de repaso)
       + hilo de respuestas  (recibe la IA -> estado + LED)
-      + hilo de registro    (único que escribe en la base de datos SQLite)
+      + hilo de registro    (guarda el historial del chat y las muestras en SQLite)
   Proceso 2: el proceso IA (busca en los apuntes, vigila la temperatura y
              pide la respuesta a Ollama, que es quien ejecuta el modelo)
   Entre procesos: cola_preguntas y cola_respuestas (multiprocessing.Queue)
@@ -112,7 +112,8 @@ def main():
     app = crear_app(estado, cola_preguntas, biblioteca, pulsador, simulado, (PIN_LED, PIN_PULSADOR), ia.pid,
                     aviso_gpio=gpio["aviso"], registro=(RUTA_DB, estado_registro),
                     comprobacion=comprobacion, pulsador_extra=pulsador_extra,
-                    pines_extra=(PIN_LED_2, PIN_PULSADOR_2), aviso_modulo_extra=aviso_modulo_extra)
+                    pines_extra=(PIN_LED_2, PIN_PULSADOR_2), aviso_modulo_extra=aviso_modulo_extra,
+                    al_fallar_test=lambda: cola_respuestas.put(("test_incorrecto", None, None)))
     print(f"ARCO.AI en http://localhost:{puerto}  ·  GPIO {'simulado' if simulado else 'real'}"
           f"  ·  IA {os.environ.get('ARCO_IA_URL') or 'simulada'}  ·  proceso IA pid {ia.pid}", flush=True)
     try:

@@ -79,6 +79,12 @@ const ahora = () => Date.now() / 1000 + desfase;
 
 // Sesión: el token CSRF va en cada POST (cabecera X-CSRF-Token). Sin sesión, a la pantalla de acceso.
 const cuenta = { nombre: null, csrf: null };
+let volviendoAlAcceso = false;
+function volverAlAcceso() {
+  if (volviendoAlAcceso) return;
+  volviendoAlAcceso = true;
+  location.replace("/entrar");
+}
 async function leerCuenta() {
   const r = await fetch("/api/auth/yo", { credentials: "same-origin" });
   const d = await r.json();
@@ -90,7 +96,7 @@ async function api(ruta, datos, reintento = true) {
   const opciones = datos === undefined ? {} : { method: "POST", headers: { "Content-Type": "application/json", "X-CSRF-Token": cuenta.csrf || "" }, body: JSON.stringify(datos) };
   const r = await fetch(ruta, { credentials: "same-origin", ...opciones });
   const json = await r.json().catch(() => ({}));
-  if (r.status === 401) { location.replace("/entrar"); throw new Error(json.error || "Inicia sesión para continuar."); }
+  if (r.status === 401) { volverAlAcceso(); throw new Error(json.error || "Inicia sesión para continuar."); }
   if (r.status === 403 && json.motivo === "csrf" && reintento) { await leerCuenta(); return api(ruta, datos, false); }
   if (!r.ok) { const e = new Error(json.error || `Error ${r.status}`); e.motivo = json.motivo; throw e; }
   return json;
@@ -934,7 +940,7 @@ const INFO = {
   flask: ["Servidor web Flask (proceso 1). Atiende la web con varios hilos. /api/estado es una espera larga: contesta en cuanto cambia algo, gracias a una Condition sobre el mismo Lock.", "arco/servidor.py"],
   pulsador: ["Hilo 1, del pulsador. Pasa casi todo el tiempo bloqueado esperando el GPIO27. Al pulsar mete una pregunta de repaso en la cola. La cifra cuenta las pulsaciones de esta sesión.", "arco/hilos.py · hilo_pulsador"],
   respuestas: ["Hilo 2, de respuestas. Espera los trozos que manda el proceso IA por la cola de respuestas, los guarda en el estado (dentro del Lock) y enciende o apaga el LED del GPIO17.", "arco/hilos.py · hilo_respuestas"],
-  registro: ["Hilo 3, de registro. Es el único que escribe en la base de datos SQLite: cada respuesta, cada pulsación y una muestra de temperatura y CPU cada 30 s. La web solo lee. La cifra son las escrituras de esta sesión.", "arco/registro.py · hilo_registro"],
+  registro: ["El hilo de registro guarda respuestas del tutor, pulsaciones y muestras de temperatura y CPU cada 30 s. Las rutas web también usan SQLite para las cuentas y los cuestionarios. La cifra cuenta las escrituras del hilo en esta sesión.", "arco/registro.py · hilo_registro"],
   estado: ["Estado compartido. Mensajes, LED y temperatura se leen y escriben siempre dentro del mismo Lock. Cada cambio sube la versión (la cifra) y despierta a la web: por eso destella.", "arco/estado.py"],
   colas: ["Dos multiprocessing.Queue unen los procesos: preguntas (web → IA, arriba) y respuestas (IA → web, abajo). Cada punto que cruza es un mensaje real. La cifra es la ocupación de la cola de preguntas.", "arco/__main__.py"],
   cache: ["Metáfora para estudiar: cada casilla es un apartado de los apuntes (una fila por tema). Brilla mientras la IA lo usa como fuente. La primera vez que se usa cuenta como fallo y la casilla se «carga» de izquierda a derecha; las siguientes son aciertos y solo destellan. No es la caché del procesador.", "arco/biblioteca.py"],
@@ -1441,7 +1447,27 @@ document.addEventListener("pointerdown", (e) => { if (!menu.hidden && !e.target.
 menu.querySelectorAll("[data-pulsa]").forEach((b) => b.addEventListener("click", () => { abrirMenu(false); $(b.dataset.pulsa).click(); }));
 $("menuSalir").addEventListener("click", async () => {
   try { await api("/api/auth/salir", {}); } catch { /* aunque falle, se sale */ }
-  location.replace("/entrar");
+  volverAlAcceso();
+});
+$("menuEliminarCuenta").addEventListener("click", () => {
+  abrirMenu(false);
+  $("eliminarCuentaForm").reset();
+  poner("eliminarCuentaError", "");
+  $("dialogoEliminarCuenta").showModal();
+});
+$("cancelarEliminarCuenta").addEventListener("click", () => $("dialogoEliminarCuenta").close());
+$("eliminarCuentaForm").addEventListener("submit", async (evento) => {
+  evento.preventDefault();
+  const form = evento.currentTarget;
+  const enviar = form.querySelector('[type="submit"]');
+  enviar.disabled = true;
+  try {
+    await api("/api/auth/eliminar", Object.fromEntries(new FormData(form)));
+    volverAlAcceso();
+  } catch (error) {
+    poner("eliminarCuentaError", error.message);
+    enviar.disabled = false;
+  }
 });
 
 let progresoMod = null;
@@ -1475,7 +1501,7 @@ setInterval(() => {
 
 encender();
 leerCuenta().then((d) => {
-  if (!d.usuario) { location.replace("/entrar"); return; }
+  if (!d.usuario) { volverAlAcceso(); return; }
   pintarCuenta();
   return Promise.all([cargarTemas(), cargarSistema()]).then(refrescar);
 }).catch(() => { sinServidor = true; pintarEstado(); });

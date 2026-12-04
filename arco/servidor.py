@@ -15,7 +15,7 @@ from pathlib import Path
 from flask import Flask, g, jsonify, redirect, request, send_from_directory
 from werkzeug.exceptions import HTTPException
 
-from . import VERSION, aprendizaje, bd, cuentas, metricas, registro as registro_db, termica
+from . import VERSION, administracion, aprendizaje, bd, cuentas, metricas, registro as registro_db, termica
 from .estado import ColaLlena, EquipoCaliente, PreguntaDuplicada, ProcesoIADetenido, TelemetriaBloqueada
 from .hardware import MANTENER_PULSADOR, modelo_placa, simular_pulsacion
 from .hilos import lanzar_repaso
@@ -60,7 +60,7 @@ def rechazo(error, estado):
 
 def crear_app(estado, cola_preguntas, biblioteca, pulsador=None, simulado=False, pines=(17, 27), pid_ia=None,
               aviso_gpio=None, registro=None, comprobacion=None, ruta_db=None, pulsador_extra=None,
-              pines_extra=(23, 22), aviso_modulo_extra=None):
+              pines_extra=(23, 22), aviso_modulo_extra=None, al_fallar_test=None):
     app = Flask(__name__, static_folder=str(ESTATICOS), static_url_path="/static")
     ruta_db = ruta_db or (registro[0] if registro else registro_db.RUTA)
     bd.migrar(ruta_db, biblioteca)        # esquema y banco de preguntas al día; nunca borra datos
@@ -78,12 +78,13 @@ def crear_app(estado, cola_preguntas, biblioteca, pulsador=None, simulado=False,
                 and request.host not in permitidos:
             return jsonify(error="Host no permitido."), 403
 
-    app.limitadores = cuentas.instalar(app, ruta_db)   # sesión, CSRF y rutas privadas (después de solo_local)
-    aprendizaje.instalar(app, ruta_db)
+    app.limitadores = cuentas.instalar(app, ruta_db, al_inhabilitar=estado.olvidar_usuario)
+    administracion.instalar(app, ruta_db, app.limitadores, ESTATICOS, estado)
+    aprendizaje.instalar(app, ruta_db, al_fallar_test)
 
     @app.before_request
     def anotar_usuario_activo():
-        if g.get("usuario"):
+        if g.get("usuario") and not g.usuario["administrador"]:
             estado.marcar_activo(g.usuario["id"])    # dueño de las pulsaciones del botón físico
 
     def uid():
@@ -116,6 +117,8 @@ def crear_app(estado, cola_preguntas, biblioteca, pulsador=None, simulado=False,
     def inicio():
         if not g.usuario:
             return redirect("/entrar")
+        if g.usuario["administrador"]:
+            return redirect("/admin")
         return send_from_directory(ESTATICOS, "index.html")
 
     @app.get("/entrar")
